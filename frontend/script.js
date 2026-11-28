@@ -243,7 +243,8 @@ async function DodajLubEdytujKsiazke(event) {
             await PobierzKatalog();
 
             if (zapamietaneId !== "") {
-                PokazSzczegoly(zapamietaneId); //automatyczne odświeżenie okienka szczegółów dla zapamiętanego ID po edycji pozycji
+                await PokazSzczegoly(zapamietaneId); 
+                await SprawdzSesje(); 
             }
         } else {
             komunikat.style.color = "red";
@@ -276,7 +277,8 @@ async function UsunKsiazke(idKsiazki) {
 
         if (response.ok) {
             document.getElementById("szczegoly-pozycji").innerHTML = "<p>Usunięto pozycję z bazy.</p>";
-            PobierzKatalog();
+            await PobierzKatalog();
+            await SprawdzSesje();
         }
     }
     catch (error) {
