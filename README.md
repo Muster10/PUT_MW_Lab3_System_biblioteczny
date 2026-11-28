@@ -2,7 +2,36 @@
 
 Wykonujący: Bartosz Hauff, Adam Musiał
 
-Ostatnia aktualizacja: 19.11.2026
+Ostatnia aktualizacja: 28.11.2026
+
+## Uruchomienie projektu
+
+Projekt uruchamia się z czystego klonu repozytorium jedną komendą Docker Compose, bez ręcznych kroków konfiguracyjnych (zmienna `POSTGRES_PASSWORD` ma ustawioną wartość domyślną; opcjonalnie można ją nadpisać w pliku `.env`).
+
+```bash
+docker compose up --build -d --scale backend=3
+```
+
+Po uruchomieniu usługi działają pod adresami:
+- **Aplikacja webowa:** `http://localhost`
+- **Prometheus:** `http://localhost:9090`
+- **Grafana:** `http://localhost:3000` (logowanie: `admin` / `admin`)
+
+Zatrzymanie usług i wyczyszczenie wolumenu bazy danych:
+
+```bash
+docker compose down -v
+```
+
+## Architektura systemu
+
+System składa się z pięciu usług połączonych w jawnie zdefiniowanej sieci `biblioteka_net`:
+- **Frontend (Nginx + HTML/CSS/JS):** serwuje interfejs webowy na porcie `80` i przekazuje zapytania do backendu pod prefiksem `/api`.
+- **Backend (FastAPI + Python):** bezstanowe REST API (skalowane przez `--scale backend=3`), obsługujące logikę aplikacji, walidację, zapis historii zmian oraz inicjalizację bazy (z `healthcheck` na `/health`).
+- **Baza danych (PostgreSQL 16):** przechowuje dane na nazwanym wolumenie `pgdata` bez opublikowanego portu na zewnątrz (dostępna tylko w sieci `biblioteka_net`).
+- **Prometheus:** cyklicznie pobiera metryki z endpointu `/metrics` backendu (`prometheus-fastapi-instrumentator`).
+- **Grafana:** wizualizuje metryki na skonfigurowanym dashboardzie.
+
 
 ## Frontend
 
@@ -11,11 +40,11 @@ Ostatnia aktualizacja: 19.11.2026
 - Filtrowane pozycji po roku wydania, rodzaju pozycji (książka, czasopismo, komiks itp)
 - Po wybraniu interesującej nas pozycji otwiera się okienko z nią, widocznym zdjęciem i możliwością wypożyczenia/zarezerwowania
 - Użytkownicy mają dostęp do swojej strony konta, gdzie widoczny jest ich profil, dane o wypożyczonych książkach, zaległości do zapłaty itp.
-- Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących i usuwać
+- Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących, usuwać je oraz przeglądać historię zmian dla wybranej pozycji
 
 ## Backend
 
-- Kod systemu z zaimplementowanym FastAPI do komunikacji ze stroną i łączący się z bazami danych PostgreSQL
+- Kod systemu z zaimplementowanym FastAPI do komunikacji ze stroną i łączący się z bazą danych PostgreSQL. Format wymiany danych: **JSON**.
 
 ### Endpointy API
 
@@ -23,15 +52,16 @@ Ostatnia aktualizacja: 19.11.2026
 | :--- | :--- | :--- | :--- |
 | `GET` | `/ksiazki` | Pobiera listę wszystkich książek | `200 OK` |
 | `GET` | `/ksiazki/{ksiazka_id}` | Pobiera pojedynczą książkę po ID | `200 OK`, `404 Not Found` |
-| `POST` | `/ksiazki` | Dodaje nową książkę do bazy | `201 Created`, `400 Bad Request` |
-| `PUT` | `/ksiazki/{ksiazka_id}` | Edytuje pojedynczą książkę po ID | `200 OK`, `404 Not Found` |
-| `DELETE` | `/ksiazki/{ksiazka_id}` | Usuwa książkę o podanym ID | `200 OK`, `404 Not Found` |
+| `POST` | `/ksiazki` | Dodaje nową książkę do bazy i zapisuje wpis w historii | `201 Created`, `400 Bad Request` |
+| `PUT` | `/ksiazki/{ksiazka_id}` | Edytuje pojedynczą książkę po ID i zapisuje wpis w historii | `200 OK`, `404 Not Found` |
+| `DELETE` | `/ksiazki/{ksiazka_id}` | Usuwa książkę o podanym ID i zapisuje wpis w historii | `200 OK`, `404 Not Found` |
 | `GET` | `/uzytkownicy` | Pobiera listę użytkowników | `200 OK` |
 | `POST` | `/uzytkownicy` | Dodaje nowe konto do bazy | `201 Created`, `400 Bad Request` |
 | `POST` | `/logowanie` | Weryfikuje dane logowania i zwraca profil | `200 OK`, `401 Unauthorized` |
 | `GET` | `/wypozyczenia/{uzytkownik_id}` | Zwraca listę pozycji użytkownika | `200 OK`, `404 Not Found` |
 | `POST` | `/wypozyczenia` | Tworzy nowe wypożyczenie/rezerwacje | `201 Created`, `400 Bad Request` |
 | `GET` | `/health` | Sprawdza fizyczne połączenie z bazą | `200 OK`, `503 Service Unavailable` |
+| `GET` | `/ksiazki/{ksiazka_id}/history` | Zwraca historię zmian wybranej książki | `200 OK`, `404 Not Found` |
 
 
 ---
@@ -112,6 +142,21 @@ Usuwa książkę o podanym ID (lub zwraca kod `404`):
 }
 ```
 
+#### `GET /ksiazki/{ksiazka_id}/history`
+Zwraca chronologiczną historię zmian dla wybranej książki (od najnowszych wpisów):
+```json
+[
+  {
+    "id": 1,
+    "ksiazka_id": 1,
+    "akcja": "UPDATE",
+    "wykonawca": "admin",
+    "szczegoly": "Zaktualizowano pozycję: 'Wiedźmin - Poprawiony' (Andrzej Sapkowski, 1990)",
+    "data_zmiany": "2026-11-28T14:00:00"
+  }
+]
+```
+
 ####  `GET /uzytkownicy`
 Zwraca listę użytkowników:
 ```json
@@ -124,16 +169,14 @@ Zwraca listę użytkowników:
 ]
 ```
 
-####  `POST /uzytkownicy`
+#### `POST /uzytkownicy`
 Dodaje użytkownika do bazy:
 ```json
-[
-  {
-    "id": 2,
-    "login": "jan123",
-    "rola": "user"
-  }
-]
+{
+  "id": 2,
+  "login": "jan123",
+  "rola": "user"
+}
 ```
 
 #### `POST /logowanie`
@@ -157,13 +200,15 @@ Sprawdza poprawność loginu i hasła.
 ```
 
 #### `GET /wypozyczenia/{uzytkownik_id}`
-Pobiera dane o profilu z wykorzystaniem JOIN:
+Pobiera listę wypożyczeń i rezerwacji użytkownika z wykorzystaniem `JOIN`:
 ```json
-{
+[
+  {
     "tytul": "Wiedźmin",
     "typ": "wypożyczono",
     "data_wypozyczenia": "2026-11-12T15:30:00"
-}
+  }
+]
 ```
 
 
@@ -200,8 +245,23 @@ Sprawdza kondycję serwisu:
 
 ## Database
 
-- Relacyjna baza danych PostgreSQL zarządzana wewnątrz kontenera Docker.
-- Automatycznie generowane tabele ksiazki oraz uzytkownicy z wbudowanym mechanizmem tworzenia konta administratora przy starcie systemu.
-- Trzecia powiązana tabela wypozyczenia wykorzystująca relacje kluczy obcych (FOREIGN KEY i ON DELETE CASCADE) na połączenie książek z użytkownikami.
-- Izolowana wewnętrzna sieć kontenerów Docker Compose w celu zabezpieczenia portów bazy danych przed zewnętrznym dostępem.
-- Zapytania inicjalizujące strukturę książek z synchronizacją autoinkrementacji SERIAL w celu uniknięcia błędów nadpisywania ID.
+- Relacyjna baza danych PostgreSQL zarządzana wewnątrz kontenera Docker na nazwanym wolumenie `pgdata`.
+- Automatycznie generowane tabele `ksiazki` oraz `uzytkownicy` z danymi startowymi i kontem administratora (`admin`).
+- Trzecia powiązana tabela `wypozyczenia` wykorzystująca relacje kluczy obcych (`FOREIGN KEY` i `ON DELETE CASCADE`) do połączenia książek z użytkownikami.
+- Czwarta tabela `historia_zmian` powiązana z tabelą `ksiazki` (`ON DELETE SET NULL`), rejestrująca operacje `CREATE`, `UPDATE` i `DELETE` wraz z wykonawcą, szczegółami i czasem zmiany.
+- Izolowana wewnętrzna sieć `biblioteka_net` (brak opublikowanego portu bazy), synchronizacja sekwencji `SERIAL` oraz blokada `pg_advisory_lock` zabezpieczająca start wielu replik.
+
+
+## Testy automatyczne
+
+Testy automatyczne backendu znajdują się w katalogu `tests/` (`conftest.py`, `test_api.py`) i korzystają z `pytest` oraz `TestClient`. Obejmują wszystkie endpointy API, przypadki błędów (`400`, `401`, `404`, `503`) oraz weryfikację zapisu zmian w tabeli `historia_zmian`, automatycznie czyszcząc dane testowe po każdym teście.
+
+Uruchomienie testów jedną komendą (przy działających kontenerach):
+
+```bash
+docker compose exec backend pytest -v
+```
+
+## Użycie AI
+
+Podczas realizacji projektu narzędzia AI były wykorzystywane jako wsparcie programistyczne — m.in. przy propozycjach stylów CSS, naprowadzaniu w składni JavaScript i Python, diagnozowaniu konfiguracji Docker Compose i współbieżnego startu replik, doborze przypadków testowych `pytest` oraz redagowaniu dokumentacji. Wszystkie elementy były wdrażane, sprawdzane i testowane przez autorów w działającym środowisku (szczegóły dotyczące użycia AI przy poszczególnych zmianach znajdują się również w opisach commitów).
