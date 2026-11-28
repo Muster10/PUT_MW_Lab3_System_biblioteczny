@@ -41,6 +41,7 @@ System składa się z pięciu usług połączonych w jawnie zdefiniowanej sieci 
 - Po wybraniu interesującej nas pozycji otwiera się okienko z nią, widocznym zdjęciem i możliwością wypożyczenia/zarezerwowania
 - Użytkownicy mają dostęp do swojej strony konta, gdzie widoczny jest ich profil, dane o wypożyczonych książkach, zaległości do zapłaty itp.
 - Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących, usuwać je oraz przeglądać historię zmian dla wybranej pozycji
+- Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących, usuwać je, przeglądać historię zmian dla wybranej pozycji oraz przejść do osobnej podstrony `historia.html` z pełną tabelą zmian i filtrowaniem
 
 ## Backend
 
@@ -62,6 +63,7 @@ System składa się z pięciu usług połączonych w jawnie zdefiniowanej sieci 
 | `POST` | `/wypozyczenia` | Tworzy nowe wypożyczenie/rezerwacje | `201 Created`, `400 Bad Request` |
 | `GET` | `/health` | Sprawdza fizyczne połączenie z bazą | `200 OK`, `503 Service Unavailable` |
 | `GET` | `/ksiazki/{ksiazka_id}/history` | Zwraca historię zmian wybranej książki | `200 OK`, `404 Not Found` |
+| `GET` | `/historia` | Zwraca pełną historię zmian z opcjonalnym filtrowaniem (`ksiazka_id`, `akcja`, `wykonawca`, `data_od`, `data_do`) | `200 OK`, `400 Bad Request` |
 
 
 ---
@@ -157,6 +159,23 @@ Zwraca chronologiczną historię zmian dla wybranej książki (od najnowszych wp
 ]
 ```
 
+#### `GET /historia`
+Zwraca pełną tabelę `historia_zmian` (w tym wpisy po usuniętych pozycjach z `ksiazka_id: null`). Obsługuje opcjonalne parametry zapytania: `ksiazka_id`, `akcja`, `wykonawca`, `data_od` (`RRRR-MM-DD`), `data_do` (`RRRR-MM-DD`).
+
+Przykład wywołania: `GET /historia?akcja=DELETE&wykonawca=admin`
+```json
+[
+  {
+    "id": 5,
+    "ksiazka_id": null,
+    "akcja": "DELETE",
+    "wykonawca": "admin",
+    "szczegoly": "Usunięto pozycję: 'Solaris' (Stanisław Lem, 1961)",
+    "data_zmiany": "2026-11-28T15:10:00"
+  }
+]
+```
+
 ####  `GET /uzytkownicy`
 Zwraca listę użytkowników:
 ```json
@@ -204,11 +223,13 @@ Pobiera listę wypożyczeń i rezerwacji użytkownika z wykorzystaniem `JOIN`:
 ```json
 [
   {
+    "ksiazka_id": 1,
     "tytul": "Wiedźmin",
     "typ": "wypożyczono",
     "data_wypozyczenia": "2026-11-12T15:30:00"
   }
 ]
+```
 ```
 
 

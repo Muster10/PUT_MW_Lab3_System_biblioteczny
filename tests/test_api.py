@@ -1,5 +1,6 @@
 from unittest.mock import patch
 import pytest
+from datetime import date, timedelta
 from main import app, polacz_z_db
 
 def test_health_ok(client):
@@ -245,3 +246,69 @@ def test_wypozyczenia_fk_error_400(client):
 def test_get_wypozyczenia_user_not_found_404(client):
     res = client.get("/wypozyczenia/999999")
     assert res.status_code == 404
+
+def test_pobierz_cala_historie_i_filtry(client):
+    
+    res_create = client.post("/ksiazki", json={
+        "tytul": "Test Historia Pelna",
+        "autor": "Autor Testowy",
+        "rok": 2025,
+        "rodzaj": "Książka",
+        "kolor_okladki": "#8b131b",
+    })
+    assert res_create.status_code == 201
+    ksiazka_id = res_create.json()["id"]
+
+    res_update = client.put(f"/ksiazki/{ksiazka_id}", json={
+        "tytul": "Test Historia Edytowana",
+        "autor": "Autor Testowy",
+        "rok": 2026,
+        "rodzaj": "Książka",
+        "kolor_okladki": "#111111",
+    })
+    assert res_update.status_code == 200
+
+    
+    res_by_id = client.get(f"/historia?ksiazka_id={ksiazka_id}")
+    assert res_by_id.status_code == 200
+    wpisy_id = res_by_id.json()
+    assert len(wpisy_id) >= 2
+    assert all(w["ksiazka_id"] == ksiazka_id for w in wpisy_id)
+
+    
+    res_delete = client.delete(f"/ksiazki/{ksiazka_id}")
+    assert res_delete.status_code == 200
+
+    
+    res_all = client.get("/historia")
+    assert res_all.status_code == 200
+    assert len(res_all.json()) >= 3
+
+    
+    res_del = client.get("/historia?akcja=delete")
+    assert res_del.status_code == 200
+    wpisy_del = res_del.json()
+    assert len(wpisy_del) >= 1
+    assert all(w["akcja"] == "DELETE" for w in wpisy_del)
+
+    
+    res_wyk = client.get("/historia?wykonawca=adm")
+    assert res_wyk.status_code == 200
+    wpisy_wyk = res_wyk.json()
+    assert len(wpisy_wyk) >= 1
+    assert all("adm" in w["wykonawca"].lower() for w in wpisy_wyk)
+
+    
+    wczoraj = (date.today() - timedelta(days=1)).isoformat()
+    jutro = (date.today() + timedelta(days=1)).isoformat()
+    res_daty = client.get(f"/historia?data_od={wczoraj}&data_do={jutro}")
+    assert res_daty.status_code == 200
+    assert len(res_daty.json()) >= 1
+
+
+def test_historia_niepoprawny_format_daty(client):
+    res_od = client.get("/historia?data_od=zla-data")
+    assert res_od.status_code == 400
+
+    res_do = client.get("/historia?data_do=99-99-9999")
+    assert res_do.status_code == 400

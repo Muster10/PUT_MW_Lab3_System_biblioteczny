@@ -528,12 +528,11 @@ def pobierz_cala_historie(
     try:
         cursor.execute(zapytanie, tuple(parametry))
         historia = cursor.fetchall()
-    except psycopg2.errors.InvalidDatetimeFormat:
+    except (psycopg2.errors.InvalidDatetimeFormat, psycopg2.errors.DatetimeFieldOverflow):
         conn.rollback()
         cursor.close()
         conn.close()
         raise HTTPException(status_code=400, detail="Nieprawidłowy format daty (użyj RRRR-MM-DD)")
-
     cursor.close()
     conn.close()
     return historia
@@ -558,4 +557,3 @@ def pobierz_cala_historie(
 
 
 
-# TODO: Dodać możliwość wyświetlenia jako administrator całej tabeli historii zmian (imo osobna stronka z możliwością filtrowania po id książki, rodzaju wpisu (update, post itp), autorze, dacie)
