@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Historia zmian - Biblioteka Omnibus</title>
+    <link rel="icon" href="Logo.png" type="image/png">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="baner">
+            <div class="baner-left">
+                <img src="Logo.png" alt="Logo Omnibus" class="Logo">
+                <h1>Biblioteka Omnibus</h1>
+            </div>
+            <div class="baner-right">
+                <span id="powitanie-uzytkownika"></span>
+                <a href="index.html" class="btn btn-light">Powrót do katalogu</a>
+                <input type="button" id="btn-wyloguj" value="Wyloguj" onclick="Wyloguj()" class="btn btn-light" style="display: none;">
+            </div>
+        </div>
+
+        <div class="historia-main">
+            <div id="brak-dostepu" class="historia-box" style="display: none;">
+                <h2>Brak dostępu</h2>
+                <p class="info-puste">Ta strona jest dostępna wyłącznie dla zalogowanego administratora.</p>
+                <a href="index.html" class="btn btn-red">Wróć na stronę główną</a>
+            </div>
+
+            <div id="panel-historii" class="historia-box" style="display: none;">
+                <h2>Pełna historia zmian w katalogu</h2>
+
+                <form class="historia-filtry" onsubmit="event.preventDefault(); PobierzHistorie();">
+                    <div class="filtr-pole">
+                        <label for="filtr-historia-id">ID książki:</label>
+                        <input type="number" id="filtr-historia-id" placeholder="np. 1">
+                    </div>
+
+                    <div class="filtr-pole">
+                        <label for="filtr-historia-akcja">Rodzaj wpisu:</label>
+                        <select id="filtr-historia-akcja">
+                            <option value="">Wszystkie</option>
+                            <option value="CREATE">CREATE</option>
+                            <option value="UPDATE">UPDATE</option>
+                            <option value="DELETE">DELETE</option>
+                        </select>
+                    </div>
+
+                    <div class="filtr-pole">
+                        <label for="filtr-historia-wykonawca">Wykonawca:</label>
+                        <input type="text" id="filtr-historia-wykonawca" placeholder="np. admin">
+                    </div>
+
+                    <div class="filtr-pole">
+                        <label for="filtr-historia-od">Data od:</label>
+                        <input type="date" id="filtr-historia-od">
+                    </div>
+
+                    <div class="filtr-pole">
+                        <label for="filtr-historia-do">Data do:</label>
+                        <input type="date" id="filtr-historia-do">
+                    </div>
+
+                    <div class="filtr-przyciski">
+                        <button type="submit" class="btn btn-red">Filtruj</button>
+                        <button type="button" onclick="WyczyscFiltry()" class="btn btn-light btn-reset">Wyczyść</button>
+                    </div>
+                </form>
+
+                <p id="historia-licznik" class="historia-licznik"></p>
+
+                <div class="tabela-wrapper">
+                    <table class="tabela-historii">
+                        <thead>
+                            <tr>
+                                <th>ID wpisu</th>
+                                <th>ID książki</th>
+                                <th>Akcja</th>
+                                <th>Wykonawca</th>
+                                <th>Szczegóły</th>
+                                <th>Data zmiany</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historia-tabela-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            <p>Autorzy : Bartosz Hauff i Adam Musiał</p>
+        </div>
+    </div>
+
+    <script src="historia.js"></script>
+</body>
+</html>
