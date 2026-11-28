@@ -4,6 +4,7 @@ from psycopg2.extras import RealDictCursor
 from fastapi import FastAPI,HTTPException
 from pydantic import BaseModel
 from prometheus_fastapi_instrumentator import Instrumentator
+from typing import Optional
 
 app = FastAPI(title="Biblioteka", root_path="/api")
 Instrumentator().instrument(app).expose(app)
@@ -476,6 +477,63 @@ def pobierz_historie_ksiazek(ksiazka_id: int):
     )
 
     historia = cursor.fetchall()
+    cursor.close()
+    conn.close()
+    return historia
+
+@app.get("/historia")
+def pobierz_cala_historie(
+    ksiazka_id: Optional[int] = None,
+    akcja: Optional[str] = None,
+    wykonawca: Optional[str] = None,
+    data_od: Optional[str] = None,
+    data_do: Optional[str] = None,
+):
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+
+    warunki = []
+    parametry = []
+
+    if ksiazka_id is not None:
+        warunki.append("ksiazka_id = %s")
+        parametry.append(ksiazka_id)
+
+    if akcja:
+        warunki.append("UPPER(akcja) = UPPER(%s)")
+        parametry.append(akcja.strip())
+
+    if wykonawca:
+        warunki.append("wykonawca ILIKE %s")
+        parametry.append(f"%{wykonawca.strip()}%")
+
+    if data_od:
+        warunki.append("data_zmiany::date >= %s")
+        parametry.append(data_od)
+
+    if data_do:
+        warunki.append("data_zmiany::date <= %s")
+        parametry.append(data_do)
+
+    zapytanie = """
+        SELECT id, ksiazka_id, akcja, wykonawca, szczegoly, data_zmiany
+        FROM historia_zmian
+    """
+
+    if warunki:
+        zapytanie += " WHERE " + " AND ".join(warunki)
+
+    zapytanie += " ORDER BY data_zmiany DESC, id DESC;"
+
+    try:
+        cursor.execute(zapytanie, tuple(parametry))
+        historia = cursor.fetchall()
+    except psycopg2.errors.InvalidDatetimeFormat:
+        conn.rollback()
+        cursor.close()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Nieprawidłowy format daty (użyj RRRR-MM-DD)")
+
     cursor.close()
     conn.close()
     return historia
