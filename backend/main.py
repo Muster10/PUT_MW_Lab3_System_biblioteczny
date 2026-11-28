@@ -497,7 +497,7 @@ def pobierz_historie_ksiazek(ksiazka_id: int):
 
 # TODO: Rozważyć wprowadzenie prometheus client w pythonie
 
-# TODO: Rozważyć ukrycie przycisku pokazywania katalogu (automatyczne pokazywanie od razu po wejściu na stronę)
+
 # TODO: Rozważyć automatyczne odświeżanie panelu konta (po usunięciu wypożyczonej książki trzeba f5 zrobić teraz)
 # TODO: Rozważyć dodanie "wygaszenia" przycisków wypożyczenia i rejestracji kiedy dana książka jest przez nas aktualnie wypożyzcona/zarezerwowana (aktualnie można kliknąć i przychodzi komunikat localhost says)
 # TODO: Dodać możliwość wyświetlenia jako administrator całej tabeli historii zmian (imo osobna stronka z możliwością filtrowania po id książki, rodzaju wpisu (update, post itp), autorze, dacie)

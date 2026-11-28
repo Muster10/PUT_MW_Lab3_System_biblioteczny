@@ -316,3 +316,6 @@ async function PokazHistorieKsiazki(idKsiazki) {
 }
 
 SprawdzSesje();
+if (document.getElementById("katalog")) {
+    PobierzKatalog();
+}
