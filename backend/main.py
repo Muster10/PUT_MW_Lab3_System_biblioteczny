@@ -305,7 +305,7 @@ def dodaj_ksiazke(ksiazka: NowaKsiazka):
 def usun_ksiazke(ksiazka_id: int):
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute("DELETE FROM ksiazki WHERE id = %s RETURNING id, tytul, autor;", (ksiazka_id,),)
+    cursor.execute("DELETE FROM ksiazki WHERE id = %s RETURNING id, tytul, autor;", (ksiazka_id,))
     usunieta = cursor.fetchone()
 
     if not usunieta:
@@ -315,16 +315,16 @@ def usun_ksiazke(ksiazka_id: int):
 
     zapisz_historie(
         cursor,
-        ksiazka_id=usunieta["id"],
+        ksiazka_id=None,
         akcja="DELETE",
-        szczegoly=f"Usunięto pozycję: '{usunieta['tytul']}' ({usunieta['autor']})",
+        szczegoly=f"Usunięto pozycję (ID {usunieta['id']}): '{usunieta['tytul']}' ({usunieta['autor']})",
     )
 
     conn.commit()
     cursor.close()
     conn.close()
 
-    return {"status": "sukces", "usuniete_id": usunieta[0]}
+    return {"status": "sukces", "usuniete_id": usunieta["id"]}
 
 @app.put("/ksiazki/{ksiazka_id}")
 def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
