@@ -456,3 +456,19 @@ input[type="color"].input-pole {
     padding: 0;
     cursor: pointer;
 }
+
+.btn:disabled,
+.btn-red:disabled:hover {
+    background-color: #cccccc;
+    color: #666666;
+    cursor: not-allowed;
+}
+
+.info-status {
+    background-color: #f4e4e5;
+    color: #7a1219;
+    font-weight: bold;
+    padding: 6px 12px;
+    border-radius: 8px;
+    margin: 10px 0;
+}

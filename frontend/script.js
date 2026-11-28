@@ -1,4 +1,7 @@
+let mojeWypozyczenia = {};
+
 async function SprawdzSesje() {
+    mojeWypozyczenia = {};
     let tekstUzytkownika = localStorage.getItem("zalogowanyUzytkownik");
 
     let powitanie = document.getElementById("powitanie-uzytkownika");
@@ -42,6 +45,7 @@ async function SprawdzSesje() {
             if (lista.length > 0) {
                 wypozyczone = "";
                 lista.forEach(wpis => {
+                    mojeWypozyczenia[wpis.ksiazka_id] = wpis.typ;
                     wypozyczone += wpis.tytul + " (" + wpis.typ + "), ";
                 });
             }
@@ -146,6 +150,11 @@ async function PokazSzczegoly(idKsiazki) {
                 `;
             }
         }
+        let statusPozycji = mojeWypozyczenia[ksiazka.id];
+        let atrybutDisabled = statusPozycji ? "disabled" : "";
+        let infoStatus = statusPozycji
+            ? `<p class="info-status">Ta pozycja jest już na Twoim koncie (${statusPozycji}).</p>`
+            : "";
         pojemnikSzczegolow.innerHTML = `
                 <div class="ksiazka-karta">
                 <div class="okladka-ksiazki" style="background: linear-gradient(135deg, ${ksiazka.kolor_okladki || '#8b131b'}, #4a070b);">
@@ -157,8 +166,9 @@ async function PokazSzczegoly(idKsiazki) {
                 <p>Autor: <b>${ksiazka.autor}</b></p>
                 <p>Rodzaj: ${rodzaj} | Rok: ${rok}</p>
                 <p>ID: ${ksiazka.id}</p>
-                <input type="button" value="Wypożycz" onclick="WypozyczLubZarezerwuj(${ksiazka.id}, 'wypożyczono')" class="btn btn-red">
-                <input type="button" value="Zarezerwuj" onclick="WypozyczLubZarezerwuj(${ksiazka.id}, 'zarezerwowano')" class="btn btn-red">
+                ${infoStatus}
+                <input type="button" value="Wypożycz" onclick="WypozyczLubZarezerwuj(${ksiazka.id}, 'wypożyczono')" class="btn btn-red" ${atrybutDisabled}>
+                <input type="button" value="Zarezerwuj" onclick="WypozyczLubZarezerwuj(${ksiazka.id}, 'zarezerwowano')" class="btn btn-red" ${atrybutDisabled}>
                 ${przyciskiAdmina}
                 <div id="historia-pozycji"></div>
             </div>
@@ -198,7 +208,8 @@ async function WypozyczLubZarezerwuj(idKsiazki,akcja) {
         return;
     }
     
-    SprawdzSesje();
+    await SprawdzSesje();
+    await PokazSzczegoly(idKsiazki);
 }
 
 async function DodajLubEdytujKsiazke(event) {

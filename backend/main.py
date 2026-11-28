@@ -400,7 +400,7 @@ def pobierz_wypozyczenia_uzytkownika(uzytkownik_id: int):
         raise HTTPException(status_code=404, detail="Użytkownik o podanym ID nie istnieje")
 
     cursor.execute("""
-        SELECT k.tytul, w.typ, w.data_wypozyczenia
+        SELECT w.ksiazka_id, k.tytul, w.typ, w.data_wypozyczenia
         FROM wypozyczenia w
         JOIN ksiazki k ON w.ksiazka_id = k.id
         WHERE w.uzytkownik_id = %s;
@@ -499,5 +499,5 @@ def pobierz_historie_ksiazek(ksiazka_id: int):
 
 
 
-# TODO: Rozważyć dodanie "wygaszenia" przycisków wypożyczenia i rejestracji kiedy dana książka jest przez nas aktualnie wypożyzcona/zarezerwowana (aktualnie można kliknąć i przychodzi komunikat localhost says)
+
 # TODO: Dodać możliwość wyświetlenia jako administrator całej tabeli historii zmian (imo osobna stronka z możliwością filtrowania po id książki, rodzaju wpisu (update, post itp), autorze, dacie)
