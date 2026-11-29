@@ -549,7 +549,6 @@ def pobierz_cala_historie(
 # TODO: ALerty/detekcja anomalii
 # TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp
 # TODO: Usprawnienie systemu rezerwacji
-# TODO: CI/CD połączyć z tymi testami
 # TODO: Potencjalnie zrobić bezpieczniejsze logowanie - hashowanie haseł itp
 
 # TODO: Rozważyć wprowadzenie prometheus client w pythonie
