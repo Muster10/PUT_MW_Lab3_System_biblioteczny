@@ -5,10 +5,24 @@ from fastapi import FastAPI,HTTPException
 from pydantic import BaseModel
 from prometheus_fastapi_instrumentator import Instrumentator
 from typing import Optional
+import json
+import redis
+from redis.exceptions import RedisError
 
 app = FastAPI(title="Biblioteka", root_path="/api")
 Instrumentator().instrument(app).expose(app)
 DATABASE_URL = os.getenv("DATABASE_URL")
+
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6739/0")
+redis_client = redis.Redis.from_url(
+    REDIS_URL,
+    decode_responses = True,
+    socket_connect_timeout = 1,
+    socket_timeout = 1,
+)
+
+CACHE_ALL_BOOKS_KEY = "ksiazki:all"
+CACHE_TTL_SECONDS = 60
 
 def polacz_z_db():
     return psycopg2.connect(DATABASE_URL)
@@ -40,6 +54,28 @@ def zapisz_historie(cursor, ksiazka_id, akcja: str, szczegoly: str, wykonawca: s
         """,
         (ksiazka_id, akcja, wykonawca, szczegoly),
     )
+
+def cache_get(key: str):
+    try:
+        raw = redis_client.get(key)
+        return json.loads(raw) if raw is not None else None
+    except RedisError:
+        return None
+
+def cache_set(key: str, value, ttl: int = CACHE_TTL_SECONDS):
+    try:
+        redis_client.set(key, json.dumps(value, default=str), ex=ttl)
+    except RedisError:
+        pass
+
+def cache_invalidate_books(ksiazka_id: Optional[int] = None):
+    try:
+        keys = [CACHE_ALL_BOOKS_KEY]
+        if ksiazka_id is not None:
+            keys.append(f"ksiazki:{ksiazka_id}")
+        redis_client.delete(*keys)
+    except RedisError:
+        pass
 
 @app.on_event("startup")
 def utworz_tabele():
@@ -230,6 +266,10 @@ def utworz_tabele():
 
 @app.get("/ksiazki")
 def pobierz_ksiazki():
+    cached = cache_get(CACHE_ALL_BOOKS_KEY)
+    if cached is not None:
+        return cached
+    
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor) #RealDictCursor zmienia wyniki SQL na słowniki i przez to FastAPI zamienia łatwo na JSON
     cursor.execute("SELECT * FROM ksiazki;")
@@ -237,20 +277,28 @@ def pobierz_ksiazki():
 
     cursor.close()
     conn.close()
+
+    cache_set(CACHE_ALL_BOOKS_KEY, dane)
     return dane
 
 @app.get("/ksiazki/{ksiazka_id}")
 def pobierz_ksiazke(ksiazka_id: int):
+    cache_key = f"ksiazki:{ksiazka_id}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
     cursor.execute("SELECT * FROM ksiazki where id=%s;",(ksiazka_id,))
     dane = cursor.fetchone()
-    if not dane:
-            cursor.close()
-            conn.close()
-            raise HTTPException(status_code=404, detail="Książka o podanym ID nie istnieje")
     cursor.close()
     conn.close()
+
+    if not dane:
+        raise HTTPException(status_code=404, detail="Książka o podanym ID nie istnieje")
+
+    cache_set(cache_key, dane)
     return dane
 
 @app.get("/uzytkownicy")
@@ -298,6 +346,9 @@ def dodaj_ksiazke(ksiazka: NowaKsiazka):
     )
 
     conn.commit()
+
+    cache_invalidate_books()
+
     cursor.close()
     conn.close()
     return {"id": nowe_id, "tytul": ksiazka.tytul, "autor": ksiazka.autor, "rok": ksiazka.rok, "rodzaj": ksiazka.rodzaj, "kolor_okladki": ksiazka.kolor_okladki}
@@ -322,6 +373,9 @@ def usun_ksiazke(ksiazka_id: int):
     )
 
     conn.commit()
+
+    cache_invalidate_books(ksiazka_id)
+
     cursor.close()
     conn.close()
 
@@ -351,6 +405,9 @@ def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
     )
 
     conn.commit()
+
+    cache_invalidate_books(ksiazka_id)
+
     cursor.close()
     conn.close()
     return {"id": ksiazka_id, "tytul": ksiazka.tytul, "autor": ksiazka.autor, "rok": ksiazka.rok, "rodzaj": ksiazka.rodzaj, "kolor_okladki": ksiazka.kolor_okladki}
@@ -545,7 +602,6 @@ def pobierz_cala_historie(
 # docker compose up --build -d --scale backend=3
 
 
-# TODO: Cache lub prosta kolejka
 # TODO: ALerty/detekcja anomalii
 # TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp
 # TODO: Usprawnienie systemu rezerwacji

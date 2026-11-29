@@ -19,8 +19,11 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://biblioteka:${POSTGRES_PASSWORD:-biblioteka_dev_pass}@database:5432/biblioteka
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       database:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
       - ./tests:/app/tests
@@ -69,6 +72,17 @@ services:
       - prometheus
     networks:
       - biblioteka_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: biblioteka_redis
+    networks:
+      - biblioteka_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 5
 
 networks:
   biblioteka_net:
