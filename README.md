@@ -25,10 +25,11 @@ docker compose down -v
 
 ## Architektura systemu
 
-System składa się z pięciu usług połączonych w jawnie zdefiniowanej sieci `biblioteka_net`:
+System składa się z sześciu usług połączonych w jawnie zdefiniowanej sieci `biblioteka_net`:
 - **Frontend (Nginx + HTML/CSS/JS):** serwuje interfejs webowy na porcie `80` i przekazuje zapytania do backendu pod prefiksem `/api`.
 - **Backend (FastAPI + Python):** bezstanowe REST API (skalowane przez `--scale backend=3`), obsługujące logikę aplikacji, walidację, zapis historii zmian oraz inicjalizację bazy (z `healthcheck` na `/health`).
 - **Baza danych (PostgreSQL 16):** przechowuje dane na nazwanym wolumenie `pgdata` bez opublikowanego portu na zewnątrz (dostępna tylko w sieci `biblioteka_net`).
+- **Cache (Redis 7):** współdzielony między replikami backendu cache w pamięci dla zapytań `GET /ksiazki` i `GET /ksiazki/{ksiazka_id}` (z automatycznym unieważnianiem po operacjach `POST`, `PUT`, `DELETE`).
 - **Prometheus:** cyklicznie pobiera metryki z endpointu `/metrics` backendu (`prometheus-fastapi-instrumentator`).
 - **Grafana:** wizualizuje metryki na skonfigurowanym dashboardzie.
 
@@ -169,7 +170,7 @@ Przykład wywołania: `GET /historia?akcja=DELETE&wykonawca=admin`
     "ksiazka_id": null,
     "akcja": "DELETE",
     "wykonawca": "admin",
-    "szczegoly": "Usunięto pozycję: 'Solaris' (Stanisław Lem, 1961)",
+    "szczegoly": "Usunięto pozycję (ID 2): 'Solaris' (Stanisław Lem)",
     "data_zmiany": "2026-11-28T15:10:00"
   }
 ]
@@ -229,7 +230,6 @@ Pobiera listę wypożyczeń i rezerwacji użytkownika z wykorzystaniem `JOIN`:
   }
 ]
 ```
-```
 
 
 #### `POST /wypozyczenia`
@@ -281,6 +281,8 @@ Uruchomienie testów jedną komendą (przy działających kontenerach):
 ```bash
 docker compose exec backend pytest -v
 ```
+
+Repozytorium posiada również skonfigurowany pipeline **GitHub Actions** (`.github/workflows/ci.yml`), który przy każdym `push` oraz `pull_request` uruchamia bazę testową PostgreSQL i automatycznie wykonuje cały zestaw testów `pytest`.
 
 ## Użycie AI
 
