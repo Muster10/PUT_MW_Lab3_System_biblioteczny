@@ -329,6 +329,9 @@ def usun_ksiazke(ksiazka_id: int):
 
 @app.put("/ksiazki/{ksiazka_id}")
 def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
+    if ksiazka.tytul.strip() == "" or ksiazka.autor.strip() == "":
+        raise HTTPException(status_code=400, detail="Tytuł albo autor nie może być pustym polem")
+
     conn = polacz_z_db()
     cursor = conn.cursor()
     cursor.execute("UPDATE ksiazki SET tytul = %s, autor = %s, rok = %s, rodzaj = %s, kolor_okladki = %s WHERE id = %s RETURNING id;",
@@ -541,9 +544,6 @@ def pobierz_cala_historie(
 # docker-compose down -v
 # docker compose up --build -d --scale backend=3
 
-# Poniższe zrobić każdy punkt jako osobny commit (np. tworzysz tabelę historia to usuwasz tę linijkę stąd, commitujesz wszystko i push)
-
-
 
 # TODO: Cache lub prosta kolejka
 # TODO: ALerty/detekcja anomalii
@@ -553,7 +553,4 @@ def pobierz_cala_historie(
 # TODO: Potencjalnie zrobić bezpieczniejsze logowanie - hashowanie haseł itp
 
 # TODO: Rozważyć wprowadzenie prometheus client w pythonie
-
-
-
-
+# TODO: Automatyczne sortowanie katalogu po ID (aktualnie po edycji jest tak, że zaktualizowana pozycja ląduje na sam dół)

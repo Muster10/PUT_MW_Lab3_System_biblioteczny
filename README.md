@@ -2,7 +2,7 @@
 
 Wykonujący: Bartosz Hauff, Adam Musiał
 
-Ostatnia aktualizacja: 28.11.2026
+Ostatnia aktualizacja: 29.11.2026
 
 ## Uruchomienie projektu
 
@@ -40,7 +40,6 @@ System składa się z pięciu usług połączonych w jawnie zdefiniowanej sieci 
 - Filtrowane pozycji po roku wydania, rodzaju pozycji (książka, czasopismo, komiks itp)
 - Po wybraniu interesującej nas pozycji otwiera się okienko z nią, widocznym zdjęciem i możliwością wypożyczenia/zarezerwowania
 - Użytkownicy mają dostęp do swojej strony konta, gdzie widoczny jest ich profil, dane o wypożyczonych książkach, zaległości do zapłaty itp.
-- Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących, usuwać je oraz przeglądać historię zmian dla wybranej pozycji
 - Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących, usuwać je, przeglądać historię zmian dla wybranej pozycji oraz przejść do osobnej podstrony `historia.html` z pełną tabelą zmian i filtrowaniem
 
 ## Backend
