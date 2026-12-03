@@ -2,6 +2,10 @@ global:
   scrape_interval: 5s
 
 scrape_configs:
-  - job_name: 'biblioteka_backend'
-    static_configs:
-      - targets: ['backend:8000']
+  - job_name: "biblioteka_backend"
+    metrics_path: /metrics
+    dns_sd_configs:
+      - names:
+          - "backend"
+        type: "A"
+        port: 8000

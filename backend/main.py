@@ -8,6 +8,7 @@ from typing import Optional
 import json
 import redis
 from redis.exceptions import RedisError
+from prometheus_client import Counter, Gauge
 
 app = FastAPI(title="Biblioteka", root_path="/api")
 Instrumentator().instrument(app).expose(app)
@@ -23,6 +24,30 @@ redis_client = redis.Redis.from_url(
 
 CACHE_ALL_BOOKS_KEY = "ksiazki:all"
 CACHE_TTL_SECONDS = 60
+
+KSIAZKI_OPERACJE_TOTAL = Counter(
+    "biblioteka_ksiazki_operacje_total",
+    "Liczba operacji na katalogu ksiazek",
+    ["akcja"],
+)
+
+CACHE_ZDARZENIA_TOTAL = Counter(
+    "biblioteka_cache_zdarzenia_total",
+    "Zdarzenia cache Redis dla ksiazek",
+    ["zdarzenie"],
+)
+
+LOGOWANIA_TOTAL = Counter(
+    "biblioteka_logowania_total",
+    "Próby logowania do systemu",
+    ["wynik"],
+)
+
+AKTYWNE_WYPOZYCZENIA = Gauge(
+    "biblioteka_aktywne_wypozyczenia",
+    "Aktualna liczba wypozyczen i rezerwacji w bazie",
+    ["typ"],
+)
 
 def polacz_z_db():
     return psycopg2.connect(DATABASE_URL)
@@ -76,6 +101,14 @@ def cache_invalidate_books(ksiazka_id: Optional[int] = None):
         redis_client.delete(*keys)
     except RedisError:
         pass
+
+def odswiez_metryki_wypozyczen(cursor) -> None:
+    stany = {"wypożyczono": 0, "zarezerwowano": 0}
+    cursor.execute("SELECT typ, COUNT(*) FROM wypozyczenia GROUP BY typ;")
+    for typ_wyp, ile in cursor.fetchall():
+        stany[typ_wyp] = ile
+    for typ_wyp, ile in stany.items():
+        AKTYWNE_WYPOZYCZENIA.labels(typ=typ_wyp).set(ile)
 
 @app.on_event("startup")
 def utworz_tabele():
@@ -258,6 +291,7 @@ def utworz_tabele():
         """)
 
         conn.commit()
+        odswiez_metryki_wypozyczen(cursor)
 
     finally:
         cursor.execute("SELECT pg_advisory_unlock(123456);")
@@ -268,6 +302,7 @@ def utworz_tabele():
 def pobierz_ksiazki():
     cached = cache_get(CACHE_ALL_BOOKS_KEY)
     if cached is not None:
+        CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="hit").inc()
         return cached
     
     conn = polacz_z_db()
@@ -279,6 +314,7 @@ def pobierz_ksiazki():
     conn.close()
 
     cache_set(CACHE_ALL_BOOKS_KEY, dane)
+    CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="miss").inc()
     return dane
 
 @app.get("/ksiazki/{ksiazka_id}")
@@ -286,6 +322,7 @@ def pobierz_ksiazke(ksiazka_id: int):
     cache_key = f"ksiazki:{ksiazka_id}"
     cached = cache_get(cache_key)
     if cached is not None:
+        CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="hit").inc()
         return cached
 
     conn = polacz_z_db()
@@ -299,6 +336,7 @@ def pobierz_ksiazke(ksiazka_id: int):
         raise HTTPException(status_code=404, detail="Książka o podanym ID nie istnieje")
 
     cache_set(cache_key, dane)
+    CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="miss").inc()
     return dane
 
 @app.get("/uzytkownicy")
@@ -348,6 +386,8 @@ def dodaj_ksiazke(ksiazka: NowaKsiazka):
     conn.commit()
 
     cache_invalidate_books()
+    KSIAZKI_OPERACJE_TOTAL.labels(akcja="CREATE").inc()
+    CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
 
     cursor.close()
     conn.close()
@@ -375,6 +415,8 @@ def usun_ksiazke(ksiazka_id: int):
     conn.commit()
 
     cache_invalidate_books(ksiazka_id)
+    KSIAZKI_OPERACJE_TOTAL.labels(akcja="DELETE").inc()
+    CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
 
     cursor.close()
     conn.close()
@@ -407,6 +449,8 @@ def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
     conn.commit()
 
     cache_invalidate_books(ksiazka_id)
+    KSIAZKI_OPERACJE_TOTAL.labels(akcja="UPDATE").inc()
+    CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
 
     cursor.close()
     conn.close()
@@ -446,7 +490,9 @@ def zaloguj_uzytkownika(dane: DaneLogowania):
     conn.close()
 
     if not uzytkownik:
+        LOGOWANIA_TOTAL.labels(wynik="blad").inc()
         raise HTTPException(status_code=401, detail="Nieprawidłowy login lub hasło")
+    LOGOWANIA_TOTAL.labels(wynik="sukces").inc()
     return uzytkownik
 
 @app.get("/wypozyczenia/{uzytkownik_id}")
@@ -499,6 +545,8 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
         )
         nowe_id = cursor.fetchone()[0]
         conn.commit()
+        odswiez_metryki_wypozyczen(cursor)
+
     except psycopg2.errors.ForeignKeyViolation:
         conn.rollback() #cofa transakcje w wyniku błędu
         cursor.close()
@@ -596,6 +644,7 @@ def pobierz_cala_historie(
     cursor.close()
     conn.close()
     return historia
+
 
 # docker-compose up --build -d
 # docker-compose down -v

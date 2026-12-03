@@ -5,3 +5,4 @@ prometheus-fastapi-instrumentator
 pytest
 httpx
 redis
+prometheus_client
