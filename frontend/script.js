@@ -61,12 +61,12 @@ async function SprawdzSesje() {
     }
 }
 
-
 function Wyloguj() {
     localStorage.removeItem("zalogowanyUzytkownik");
     window.location.href = "index.html";
 
 }
+
 async function PobierzKatalog() {
     let pojemnik = document.getElementById("katalog");
     let wybranyRodzaj = document.getElementById("filtr-rodzaj").value;
@@ -76,6 +76,7 @@ async function PobierzKatalog() {
     try {
         let response = await fetch("/api/ksiazki");
         let ksiazki = await response.json();
+        ksiazki.sort((a, b) => a.id - b.id);
 
         pojemnik.innerHTML = "";
 

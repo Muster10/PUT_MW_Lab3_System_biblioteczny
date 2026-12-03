@@ -272,7 +272,7 @@ def pobierz_ksiazki():
     
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor) #RealDictCursor zmienia wyniki SQL na słowniki i przez to FastAPI zamienia łatwo na JSON
-    cursor.execute("SELECT * FROM ksiazki;")
+    cursor.execute("SELECT * FROM ksiazki ORDER BY id;")
     dane = cursor.fetchall()
 
     cursor.close()
@@ -608,4 +608,3 @@ def pobierz_cala_historie(
 # TODO: Potencjalnie zrobić bezpieczniejsze logowanie - hashowanie haseł itp
 
 # TODO: Rozważyć wprowadzenie prometheus client w pythonie
-# TODO: Automatyczne sortowanie katalogu po ID (aktualnie po edycji jest tak, że zaktualizowana pozycja ląduje na sam dół)
