@@ -1,7 +1,7 @@
-fastapi
+fastapi==0.115.14
 uvicorn
 psycopg2-binary
-prometheus-fastapi-instrumentator
+prometheus-fastapi-instrumentator==7.1.0
 pytest
 httpx
 redis
