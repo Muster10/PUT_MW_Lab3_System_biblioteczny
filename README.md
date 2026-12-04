@@ -2,19 +2,20 @@
 
 Wykonujący: Bartosz Hauff, Adam Musiał
 
-Ostatnia aktualizacja: 29.11.2026
+Ostatnia aktualizacja: 04.12.2026
 
 ## Uruchomienie projektu
 
-Projekt uruchamia się z czystego klonu repozytorium jedną komendą Docker Compose, bez ręcznych kroków konfiguracyjnych (zmienna `POSTGRES_PASSWORD` ma ustawioną wartość domyślną; opcjonalnie można ją nadpisać w pliku `.env`).
+Projekt uruchamia się z czystego klonu repozytorium jedną komendą Docker Compose, bez ręcznych kroków konfiguracyjnych (liczba replik backendu `replicas: 3` jest ustawiona w `docker-compose.yml`, a zmienna `POSTGRES_PASSWORD` ma ustawioną wartość domyślną; opcjonalnie można ją nadpisać w pliku `.env`).
 
 ```bash
-docker compose up --build -d --scale backend=3
+docker compose up --build -d
 ```
 
 Po uruchomieniu usługi działają pod adresami:
+
 - **Aplikacja webowa:** `http://localhost`
-- **Prometheus:** `http://localhost:9090`
+- **Prometheus (metryki i alerty):** `http://localhost:9090` (`/targets`, `/rules`, `/alerts`)
 - **Grafana:** `http://localhost:3000` (logowanie: `admin` / `admin`)
 
 Zatrzymanie usług i wyczyszczenie wolumenu bazy danych:
@@ -26,19 +27,45 @@ docker compose down -v
 ## Architektura systemu
 
 System składa się z sześciu usług połączonych w jawnie zdefiniowanej sieci `biblioteka_net`:
+
 - **Frontend (Nginx + HTML/CSS/JS):** serwuje interfejs webowy na porcie `80` i przekazuje zapytania do backendu pod prefiksem `/api`.
-- **Backend (FastAPI + Python):** bezstanowe REST API (skalowane przez `--scale backend=3`), obsługujące logikę aplikacji, walidację, zapis historii zmian oraz inicjalizację bazy (z `healthcheck` na `/health`).
+- **Backend (FastAPI + Python):** bezstanowe REST API (`deploy.replicas: 3`), obsługujące logikę aplikacji, walidację, bezpieczne logowanie, zapis historii zmian, metryki biznesowe oraz inicjalizację bazy (z `healthcheck` na `/health`).
 - **Baza danych (PostgreSQL 16):** przechowuje dane na nazwanym wolumenie `pgdata` bez opublikowanego portu na zewnątrz (dostępna tylko w sieci `biblioteka_net`).
 - **Cache (Redis 7):** współdzielony między replikami backendu cache w pamięci dla zapytań `GET /ksiazki` i `GET /ksiazki/{ksiazka_id}` (z automatycznym unieważnianiem po operacjach `POST`, `PUT`, `DELETE`).
-- **Prometheus:** cyklicznie pobiera metryki z endpointu `/metrics` backendu (`prometheus-fastapi-instrumentator`).
-- **Grafana:** wizualizuje metryki na skonfigurowanym dashboardzie.
+- **Prometheus:** wykrywa wszystkie repliki backendu przez `dns_sd_configs` (rekordy `A` dla usługi `backend`), cyklicznie pobiera metryki z `/metrics` oraz ocenia reguły alertowe z pliku `alert.rules.yml`.
+- **Grafana:** wizualizuje dane na dwóch gotowych dashboardach - technicznym (metryki HTTP i wydajność API) oraz biznesowym (aktywność w systemie bibliotecznym: operacje na katalogu, logowania, wypożyczenia/rezerwacje i zdarzenia cache Redis).
 
+## Bezpieczeństwo
+
+- **Hashowanie haseł:** hasła użytkowników nigdy nie są przechowywane ani zwracane w postaci jawnej. Podczas rejestracji i logowania hasła są zabezpieczane algorytmem `PBKDF2-HMAC-SHA256` (`100 000` iteracji) z indywidualną, losową solą zapisywaną w formacie `sol$hash` w bazie danych, a porównywanie odbywa się z użyciem `hmac.compare_digest`.
+- **Automatyczna migracja:** konto startowe `admin` oraz ewentualne starsze wpisy w bazie są automatycznie migrowane do postaci zahashowanej.
+- **Izolacja sieciowa:** baza danych PostgreSQL działa wyłącznie w wewnętrznej sieci `biblioteka_net` bez wystawionego portu na hoście.
+
+## Monitoring i alerty (Prometheus + Grafana)
+
+Backend udostępnia na endpointcie `/metrics` zarówno standardowe metryki HTTP (`prometheus-fastapi-instrumentator`), jak i własne metryki biznesowe:
+
+- `biblioteka_ksiazki_operacje_total` - licznik operacji na katalogu książek (`CREATE`, `UPDATE`, `DELETE`),
+- `biblioteka_logowania_total` - licznik prób logowania (`sukces`, `blad`),
+- `biblioteka_aktywne_wypozyczenia` - aktualna liczba aktywnych wypożyczeń i rezerwacji synchronizowana ze stanem tabeli `wypozyczenia` w PostgreSQL,
+- metryki zdarzeń cache Redis (`hit`, `miss`, `invalidate`).
+
+W Grafanie skonfigurowano 2 dashboardy:
+
+- **Dashboard techniczny (API/HTTP):** prezentuje ruch HTTP, czasy odpowiedzi i kody statusów z replik backendu.
+- **Dashboard biznesowy (aktywność biblioteki):** prezentuje operacje na katalogu książek, zdarzenia cache Redis, aktualne wypożyczenia i rezerwacje oraz próby logowania (sukces/błąd).
+
+W pliku `alert.rules.yml` zdefiniowano zbiorze reguły wykrywania anomalii (sumujące zdarzenia ze wszystkich replik backendu):
+
+- `ZbytWieleBlednychLogowan` (`warning`) - co najmniej 5 nieudanych prób logowania w ciągu ostatnich 5 minut,
+- `MasoweUsuwanieKsiazek` (`warning`) - co najmniej 5 operacji `DELETE` na katalogu książek w ciągu ostatnich 5 minut,
+- `BrakPelnejLiczbyReplikBackendu` (`critical`) - spadek liczby aktywnych replik backendu (`UP`) poniżej 3 przez ponad 1 minutę.
 
 ## Frontend
 
 - Okienko zalogowania/rejestracji do systemu
 - Katalog pozycji w systemie (lista z danymi o pozycjach do wypożyczenia)
-- Filtrowane pozycji po roku wydania, rodzaju pozycji (książka, czasopismo, komiks itp)
+- Filtrowane pozycji po roku wydania, rodzaju pozycji (książka, czasopismo, komiks itp.)
 - Po wybraniu interesującej nas pozycji otwiera się okienko z nią, widocznym zdjęciem i możliwością wypożyczenia/zarezerwowania
 - Użytkownicy mają dostęp do swojej strony konta, gdzie widoczny jest ich profil, dane o wypożyczonych książkach, zaległości do zapłaty itp.
 - Panel bibliotekarza (admina), który może dodawać nowe pozycje, edytować informacje o istniejących, usuwać je, przeglądać historię zmian dla wybranej pozycji oraz przejść do osobnej podstrony `historia.html` z pełną tabelą zmian i filtrowaniem
@@ -56,20 +83,20 @@ System składa się z sześciu usług połączonych w jawnie zdefiniowanej sieci
 | `POST` | `/ksiazki` | Dodaje nową książkę do bazy i zapisuje wpis w historii | `201 Created`, `400 Bad Request` |
 | `PUT` | `/ksiazki/{ksiazka_id}` | Edytuje pojedynczą książkę po ID i zapisuje wpis w historii | `200 OK`, `404 Not Found` |
 | `DELETE` | `/ksiazki/{ksiazka_id}` | Usuwa książkę o podanym ID i zapisuje wpis w historii | `200 OK`, `404 Not Found` |
-| `GET` | `/uzytkownicy` | Pobiera listę użytkowników | `200 OK` |
+| `GET` | `/uzytkownicy` | Pobiera listę użytkowników (bez haseł) | `200 OK` |
 | `POST` | `/uzytkownicy` | Dodaje nowe konto do bazy | `201 Created`, `400 Bad Request` |
 | `POST` | `/logowanie` | Weryfikuje dane logowania i zwraca profil | `200 OK`, `401 Unauthorized` |
 | `GET` | `/wypozyczenia/{uzytkownik_id}` | Zwraca listę pozycji użytkownika | `200 OK`, `404 Not Found` |
 | `POST` | `/wypozyczenia` | Tworzy nowe wypożyczenie/rezerwacje | `201 Created`, `400 Bad Request` |
 | `GET` | `/health` | Sprawdza fizyczne połączenie z bazą | `200 OK`, `503 Service Unavailable` |
+| `GET` | `/metrics` | Udostępnia metryki dla Prometheusa | `200 OK`|
 | `GET` | `/ksiazki/{ksiazka_id}/history` | Zwraca historię zmian wybranej książki | `200 OK`, `404 Not Found` |
 | `GET` | `/historia` | Zwraca pełną historię zmian z opcjonalnym filtrowaniem (`ksiazka_id`, `akcja`, `wykonawca`, `data_od`, `data_do`) | `200 OK`, `400 Bad Request` |
 
+#### `GET /ksiazki`
 
----
-
-####  `GET /ksiazki`
 Zwraca listę wszystkich książek:
+
 ```json
 [
   {
@@ -83,8 +110,10 @@ Zwraca listę wszystkich książek:
 ]
 ```
 
-####  `GET /ksiazki/{ksiazka_id}`
+#### `GET /ksiazki/{ksiazka_id}`
+
 Zwraca pojedynczą książkę (lub kod `404`, gdy zasób nie istnieje):
+
 ```json
 {
   "id": 1,
@@ -96,10 +125,12 @@ Zwraca pojedynczą książkę (lub kod `404`, gdy zasób nie istnieje):
 }
 ```
 
-####  `POST /ksiazki`
+#### `POST /ksiazki`
+
 Dodaje nową książkę (zwraca kod `201` lub `400`, gdy pola są puste).
 
 **Request (wysyłane dane):**
+
 ```json
 {
   "tytul": "Solaris",
@@ -111,6 +142,7 @@ Dodaje nową książkę (zwraca kod `201` lub `400`, gdy pola są puste).
 ```
 
 **Response (odpowiedź serwera):**
+
 ```json
 {
   "id": 2,
@@ -123,7 +155,9 @@ Dodaje nową książkę (zwraca kod `201` lub `400`, gdy pola są puste).
 ```
 
 #### `PUT /ksiazki/{ksiazka_id}`
+
 Aktualizuje dane książki o podanym ID:
+
 ```json
 {
   "id": 1,
@@ -135,8 +169,10 @@ Aktualizuje dane książki o podanym ID:
 }
 ```
 
-####  `DELETE /ksiazki/{ksiazka_id}`
+#### `DELETE /ksiazki/{ksiazka_id}`
+
 Usuwa książkę o podanym ID (lub zwraca kod `404`):
+
 ```json
 {
   "status": "sukces",
@@ -145,7 +181,9 @@ Usuwa książkę o podanym ID (lub zwraca kod `404`):
 ```
 
 #### `GET /ksiazki/{ksiazka_id}/history`
+
 Zwraca chronologiczną historię zmian dla wybranej książki (od najnowszych wpisów):
+
 ```json
 [
   {
@@ -160,9 +198,11 @@ Zwraca chronologiczną historię zmian dla wybranej książki (od najnowszych wp
 ```
 
 #### `GET /historia`
+
 Zwraca pełną tabelę `historia_zmian` (w tym wpisy po usuniętych pozycjach z `ksiazka_id: null`). Obsługuje opcjonalne parametry zapytania: `ksiazka_id`, `akcja`, `wykonawca`, `data_od` (`RRRR-MM-DD`), `data_do` (`RRRR-MM-DD`).
 
 Przykład wywołania: `GET /historia?akcja=DELETE&wykonawca=admin`
+
 ```json
 [
   {
@@ -176,8 +216,10 @@ Przykład wywołania: `GET /historia?akcja=DELETE&wykonawca=admin`
 ]
 ```
 
-####  `GET /uzytkownicy`
+#### `GET /uzytkownicy`
+
 Zwraca listę użytkowników:
+
 ```json
 [
   {
@@ -189,7 +231,9 @@ Zwraca listę użytkowników:
 ```
 
 #### `POST /uzytkownicy`
+
 Dodaje użytkownika do bazy:
+
 ```json
 {
   "id": 2,
@@ -199,9 +243,11 @@ Dodaje użytkownika do bazy:
 ```
 
 #### `POST /logowanie`
+
 Sprawdza poprawność loginu i hasła.
 
 **Request (wysyłane dane):**
+
 ```json
 {
   "login": "jan123",
@@ -210,6 +256,7 @@ Sprawdza poprawność loginu i hasła.
 ```
 
 **Response (odpowiedź serwera):**
+
 ```json
 {
   "id": 2,
@@ -219,7 +266,9 @@ Sprawdza poprawność loginu i hasła.
 ```
 
 #### `GET /wypozyczenia/{uzytkownik_id}`
+
 Pobiera listę wypożyczeń i rezerwacji użytkownika z wykorzystaniem `JOIN`:
+
 ```json
 [
   {
@@ -231,11 +280,12 @@ Pobiera listę wypożyczeń i rezerwacji użytkownika z wykorzystaniem `JOIN`:
 ]
 ```
 
-
 #### `POST /wypozyczenia`
+
 Dodaje akcję do książki:
 
 **Request (wysyłane dane):**
+
 ```json
 {
   "ksiazka_id": 1,
@@ -245,6 +295,7 @@ Dodaje akcję do książki:
 ```
 
 **Response (odpowiedź serwera):**
+
 ```json
 {
   "id": 1,
@@ -254,9 +305,10 @@ Dodaje akcję do książki:
 }
 ```
 
-
 ####  `GET /health`
+
 Sprawdza kondycję serwisu:
+
 ```json
 {
   "status": "ok"
@@ -266,11 +318,10 @@ Sprawdza kondycję serwisu:
 ## Database
 
 - Relacyjna baza danych PostgreSQL zarządzana wewnątrz kontenera Docker na nazwanym wolumenie `pgdata`.
-- Automatycznie generowane tabele `ksiazki` oraz `uzytkownicy` z danymi startowymi i kontem administratora (`admin`).
+- Automatycznie generowane tabele `ksiazki` oraz `uzytkownicy` z danymi startowymi i kontem administratora (`admin`, hasło przechowywane w postaci zahashowanej).
 - Trzecia powiązana tabela `wypozyczenia` wykorzystująca relacje kluczy obcych (`FOREIGN KEY` i `ON DELETE CASCADE`) do połączenia książek z użytkownikami.
 - Czwarta tabela `historia_zmian` powiązana z tabelą `ksiazki` (`ON DELETE SET NULL`), rejestrująca operacje `CREATE`, `UPDATE` i `DELETE` wraz z wykonawcą, szczegółami i czasem zmiany.
 - Izolowana wewnętrzna sieć `biblioteka_net` (brak opublikowanego portu bazy), synchronizacja sekwencji `SERIAL` oraz blokada `pg_advisory_lock` zabezpieczająca start wielu replik.
-
 
 ## Testy automatyczne
 
