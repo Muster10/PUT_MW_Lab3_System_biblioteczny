@@ -681,10 +681,8 @@ def pobierz_cala_historie(
     return historia
 
 
-# docker-compose up --build -d
+# docker compose up --build -d
 # docker-compose down -v
-# docker compose up --build -d --scale backend=3
 
 
-# TODO: ALerty/detekcja anomalii (2)
-# TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp (3)
+# TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp

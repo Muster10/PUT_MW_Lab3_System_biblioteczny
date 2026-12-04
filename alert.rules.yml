@@ -1,0 +1,29 @@
+groups:
+  - name: biblioteka_anomalie
+    rules:
+      - alert: ZbytWieleBlednychLogowan
+        expr: sum(increase(biblioteka_logowania_total{wynik="blad"}[5m])) >= 5
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Wykryto serię nieudanych prób logowania"
+          description: "W ciągu ostatnich 5 minut odnotowano co najmniej 5 błędnych logowań w systemie."
+
+      - alert: MasoweUsuwanieKsiazek
+        expr: sum(increase(biblioteka_ksiazki_operacje_total{akcja="DELETE"}[5m])) >= 5
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nagły skok usuwania książek z katalogu"
+          description: "W ciągu ostatnich 5 minut wykonano co najmniej 5 operacji DELETE na katalogu książek."
+
+      - alert: BrakPelnejLiczbyReplikBackendu
+        expr: count(up{job="biblioteka_backend"} == 1) < 3
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Mniej niż 3 aktywne repliki backendu"
+          description: "Liczba działających instancji backendu w stanie UP spadła poniżej 3."

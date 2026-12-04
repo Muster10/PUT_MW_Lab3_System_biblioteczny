@@ -29,6 +29,8 @@ services:
       - ./tests:/app/tests
     networks:
       - biblioteka_net
+    deploy:
+      replicas: 3
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health')"]
       interval: 5s
@@ -48,7 +50,8 @@ services:
     image: prom/prometheus:v3.2.1
     container_name: biblioteka_prometheus
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alert.rules.yml:/etc/prometheus/alert.rules.yml:ro
     ports:
       - "9090:9090"
     depends_on:
