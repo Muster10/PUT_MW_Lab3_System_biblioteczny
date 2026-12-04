@@ -9,6 +9,9 @@ import json
 import redis
 from redis.exceptions import RedisError
 from prometheus_client import Counter, Gauge
+import hashlib
+import hmac
+import secrets
 
 app = FastAPI(title="Biblioteka", root_path="/api")
 Instrumentator().instrument(app).expose(app)
@@ -109,6 +112,18 @@ def odswiez_metryki_wypozyczen(cursor) -> None:
         stany[typ_wyp] = ile
     for typ_wyp, ile in stany.items():
         AKTYWNE_WYPOZYCZENIA.labels(typ=typ_wyp).set(ile)
+
+def hashuj_haslo(haslo: str) -> str:
+    sol = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", haslo.encode("utf-8"), sol.encode("utf-8"), 100_000)
+    return f"{sol}${dk.hex()}"
+
+def weryfikuj_haslo(haslo: str, zapisany_hash: str) -> bool:
+    if "$" not in zapisany_hash:
+        return hmac.compare_digest(haslo, zapisany_hash)
+    sol, hash_hex = zapisany_hash.split("$", 1)
+    dk = hashlib.pbkdf2_hmac("sha256", haslo.encode("utf-8"), sol.encode("utf-8"), 100_000)
+    return hmac.compare_digest(dk.hex(), hash_hex)
 
 @app.on_event("startup")
 def utworz_tabele():
@@ -255,11 +270,17 @@ def utworz_tabele():
 
         #dodawanie na starcie konta admina
 
-        cursor.execute("SELECT id FROM uzytkownicy WHERE login = 'admin';")
-        if not cursor.fetchone():
+        cursor.execute("SELECT id, haslo FROM uzytkownicy WHERE login = 'admin';")
+        admin_row = cursor.fetchone()
+        if not admin_row:
             cursor.execute(
                 "INSERT INTO uzytkownicy (login, haslo, rola) VALUES (%s, %s, %s);",
-                ('admin', 'admin1', 'admin')
+                ("admin", hashuj_haslo("admin1"), "admin"),
+            )
+        elif "$" not in admin_row[1]:
+            cursor.execute(
+                "UPDATE uzytkownicy SET haslo = %s WHERE id = %s;",
+                (hashuj_haslo("admin1"), admin_row[0]),
             )
 
         #tabela wypożyczeń, REFERENCES tworzy klucz obcy, ON DELETE CASCADE powoduje efekt kaskadowy (usunięcie książki z tabeli usuwa z tej tabeli wpisy dotyczące tej książki) - zabezpieczenie przed błędami
@@ -468,7 +489,7 @@ def zarejestruj_uzytkownika(uzytkownik: NowyUzytkownik):
         raise HTTPException(status_code=400, detail="Ten login jest już zajęty")
 
     cursor.execute("INSERT INTO uzytkownicy (login, haslo) VALUES (%s, %s) RETURNING id, rola;",
-        (uzytkownik.login, uzytkownik.haslo))
+        (uzytkownik.login, hashuj_haslo(uzytkownik.haslo)))
 
     wynik = cursor.fetchone()
     conn.commit()
@@ -482,18 +503,32 @@ def zaloguj_uzytkownika(dane: DaneLogowania):
     cursor = conn.cursor(cursor_factory=RealDictCursor)
 
     cursor.execute(
-        "SELECT id, login, rola FROM uzytkownicy WHERE login = %s AND haslo = %s;",
-        (dane.login, dane.haslo)
+        "SELECT id, login, haslo, rola FROM uzytkownicy WHERE login = %s;",
+        (dane.login,),
     )
     uzytkownik = cursor.fetchone()
-    cursor.close()
-    conn.close()
 
-    if not uzytkownik:
+    if not uzytkownik or not weryfikuj_haslo(dane.haslo, uzytkownik["haslo"]):
+        cursor.close()
+        conn.close()
         LOGOWANIA_TOTAL.labels(wynik="blad").inc()
         raise HTTPException(status_code=401, detail="Nieprawidłowy login lub hasło")
+
+    if "$" not in uzytkownik["haslo"]:
+        cursor.execute(
+            "UPDATE uzytkownicy SET haslo = %s WHERE id = %s;",
+            (hashuj_haslo(dane.haslo), uzytkownik["id"]),
+        )
+        conn.commit()
+
+    cursor.close()
+    conn.close()
     LOGOWANIA_TOTAL.labels(wynik="sukces").inc()
-    return uzytkownik
+    return {
+        "id": uzytkownik["id"],
+        "login": uzytkownik["login"],
+        "rola": uzytkownik["rola"],
+    }
 
 @app.get("/wypozyczenia/{uzytkownik_id}")
 def pobierz_wypozyczenia_uzytkownika(uzytkownik_id: int):
@@ -651,9 +686,5 @@ def pobierz_cala_historie(
 # docker compose up --build -d --scale backend=3
 
 
-# TODO: ALerty/detekcja anomalii
-# TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp
-# TODO: Usprawnienie systemu rezerwacji
-# TODO: Potencjalnie zrobić bezpieczniejsze logowanie - hashowanie haseł itp
-
-# TODO: Rozważyć wprowadzenie prometheus client w pythonie
+# TODO: ALerty/detekcja anomalii (2)
+# TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp (3)
