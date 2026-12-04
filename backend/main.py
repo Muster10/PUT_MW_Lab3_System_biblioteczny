@@ -685,4 +685,12 @@ def pobierz_cala_historie(
 # docker-compose down -v
 
 
-# TODO: Wprowadzenie systemu zwracania wypożyczeń, naliczania opłat itp
+# TODO: Dodaj kolumnę liczba_egzemplarzy do ksiazki oraz kolumny statusu, terminów i kar do wypozyczenia (przez ALTER TABLE ... ADD COLUMN IF NOT EXISTS). Zwracaj w GET /ksiazki liczbę dostępnych sztuk i długość kolejki.
+
+# TODO: Nowa logika POST /wypozyczenia — Zablokuj wypożyczanie dla admina (403), użytkowników z nieopłaconymi karami oraz duplikaty tej samej książki. Jeśli są wolne sztuki, twórz wypozyczone (+14 dni), a przy 0 sztuk zapisuj do kolejki zarezerwowane i czyść cache Redis.
+
+# TODO: Dodaj automatyczne wygaszanie nieodebranych pozycji (gotowa_do_odbioru po 48 h) z przekazaniem egzemplarza kolejnej osobie. Rozszerz GET /wypozyczenia/{id} o statusy i kary na żywo, dodaj GET /wypozyczenia (dla admina) oraz endpointy /potwierdz i /anuluj.
+
+# TODO: Dodaj POST /wypozyczenia/{id}/zglos-zwrot dla czytelnika (ustawia oczekuje_na_zwrot i zamraża karę za spóźnienie). Dodaj POST /wypozyczenia/{id}/przyjmij-zwrot dla admina, który dolicza ewentualną karę za uszkodzenie, zwalnia egzemplarz i awansuje 1. osobę z kolejki.
+
+# TODO: Dodaj POST /wypozyczenia/{id}/oplac-kare dostępny dla właściciela (online) oraz admina (bibliotekarz). Dorzuć licznik Prometheus biblioteka_wypozyczenia_operacje_total z etykietą akcja i zliczaj operacje w nowych endpointach.
