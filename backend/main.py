@@ -66,6 +66,7 @@ class NowaKsiazka(BaseModel):
     rok: int
     rodzaj: str
     kolor_okladki: str = "#8b131b"
+    liczba_egzemplarzy: int = 3
 
 class NowyUzytkownik(BaseModel):
     login: str
@@ -499,24 +500,31 @@ def health_check():
     except Exception as e:
         raise HTTPException(status_code=503, detail="Baza danych nie odpowiada")
 
+
 @app.post("/ksiazki", status_code=201)
 def dodaj_ksiazke(ksiazka: NowaKsiazka):
     if ksiazka.tytul.strip() == "" or ksiazka.autor.strip() == "":
         raise HTTPException(status_code=400, detail="Tytuł albo autor nie może być pustym polem")
+    if ksiazka.liczba_egzemplarzy < 1:
+        raise HTTPException(status_code=400, detail="Liczba egzemplarzy musi wynosić co najmniej 1")
 
     conn = polacz_z_db()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO ksiazki (tytul, autor, rok, rodzaj, kolor_okladki) VALUES (%s, %s, %s, %s, %s) RETURNING id;", 
-        (ksiazka.tytul, ksiazka.autor, ksiazka.rok, ksiazka.rodzaj, ksiazka.kolor_okladki)
-    ) 
+        """
+        INSERT INTO ksiazki (tytul, autor, rok, rodzaj, kolor_okladki, liczba_egzemplarzy)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING id;
+        """,
+        (ksiazka.tytul, ksiazka.autor, ksiazka.rok, ksiazka.rodzaj, ksiazka.kolor_okladki, ksiazka.liczba_egzemplarzy),
+    )
     nowe_id = cursor.fetchone()[0]
 
     zapisz_historie(
         cursor,
         ksiazka_id=nowe_id,
         akcja="CREATE",
-        szczegoly=f"Dodano pozycję: '{ksiazka.tytul}' ({ksiazka.autor}, {ksiazka.rok})",
+        szczegoly=f"Dodano pozycję: '{ksiazka.tytul}' ({ksiazka.autor}, {ksiazka.rok}, egzemplarze: {ksiazka.liczba_egzemplarzy})",
     )
 
     conn.commit()
@@ -527,7 +535,15 @@ def dodaj_ksiazke(ksiazka: NowaKsiazka):
 
     cursor.close()
     conn.close()
-    return {"id": nowe_id, "tytul": ksiazka.tytul, "autor": ksiazka.autor, "rok": ksiazka.rok, "rodzaj": ksiazka.rodzaj, "kolor_okladki": ksiazka.kolor_okladki}
+    return {
+        "id": nowe_id,
+        "tytul": ksiazka.tytul,
+        "autor": ksiazka.autor,
+        "rok": ksiazka.rok,
+        "rodzaj": ksiazka.rodzaj,
+        "kolor_okladki": ksiazka.kolor_okladki,
+        "liczba_egzemplarzy": ksiazka.liczba_egzemplarzy,
+    }
 
 @app.delete("/ksiazki/{ksiazka_id}")
 def usun_ksiazke(ksiazka_id: int):
@@ -563,14 +579,23 @@ def usun_ksiazke(ksiazka_id: int):
 def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
     if ksiazka.tytul.strip() == "" or ksiazka.autor.strip() == "":
         raise HTTPException(status_code=400, detail="Tytuł albo autor nie może być pustym polem")
+    if ksiazka.liczba_egzemplarzy < 1:
+        raise HTTPException(status_code=400, detail="Liczba egzemplarzy musi wynosić co najmniej 1")
 
     conn = polacz_z_db()
     cursor = conn.cursor()
-    cursor.execute("UPDATE ksiazki SET tytul = %s, autor = %s, rok = %s, rodzaj = %s, kolor_okladki = %s WHERE id = %s RETURNING id;",
-        (ksiazka.tytul, ksiazka.autor, ksiazka.rok, ksiazka.rodzaj, ksiazka.kolor_okladki, ksiazka_id))
+    cursor.execute(
+        """
+        UPDATE ksiazki
+        SET tytul = %s, autor = %s, rok = %s, rodzaj = %s, kolor_okladki = %s, liczba_egzemplarzy = %s
+        WHERE id = %s
+        RETURNING id;
+        """,
+        (ksiazka.tytul, ksiazka.autor, ksiazka.rok, ksiazka.rodzaj, ksiazka.kolor_okladki, ksiazka.liczba_egzemplarzy, ksiazka_id),
+    )
     zaktualizowana = cursor.fetchone()
 
-    if not zaktualizowana: #nie można zaktualizować danych o książce, która nie jest dodana do bazy danych
+    if not zaktualizowana:
         cursor.close()
         conn.close()
         raise HTTPException(status_code=404, detail="Książka o podanym ID nie istnieje")
@@ -579,7 +604,7 @@ def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
         cursor,
         ksiazka_id=ksiazka_id,
         akcja="UPDATE",
-        szczegoly=f"Zaktualizowano pozycję: '{ksiazka.tytul}' ({ksiazka.autor}, {ksiazka.rok})",
+        szczegoly=f"Zaktualizowano pozycję: '{ksiazka.tytul}' ({ksiazka.autor}, {ksiazka.rok}, egzemplarze: {ksiazka.liczba_egzemplarzy})",
     )
 
     conn.commit()
@@ -590,7 +615,15 @@ def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
 
     cursor.close()
     conn.close()
-    return {"id": ksiazka_id, "tytul": ksiazka.tytul, "autor": ksiazka.autor, "rok": ksiazka.rok, "rodzaj": ksiazka.rodzaj, "kolor_okladki": ksiazka.kolor_okladki}
+    return {
+        "id": ksiazka_id,
+        "tytul": ksiazka.tytul,
+        "autor": ksiazka.autor,
+        "rok": ksiazka.rok,
+        "rodzaj": ksiazka.rodzaj,
+        "kolor_okladki": ksiazka.kolor_okladki,
+        "liczba_egzemplarzy": ksiazka.liczba_egzemplarzy,
+    }autor, "rok": ksiazka.rok, "rodzaj": ksiazka.rodzaj, "kolor_okladki": ksiazka.kolor_okladki}
 
 @app.post("/uzytkownicy", status_code=201)
 def zarejestruj_uzytkownika(uzytkownik: NowyUzytkownik):
@@ -731,6 +764,13 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
     cursor = conn.cursor()
 
     try:
+        # 0. Wygaszenie przeterminowanych rezerwacji przed sprawdzeniem dostępności
+        zmienione = wygas_nieodebrane_rezerwacje(cursor)
+        if zmienione:
+            conn.commit()
+            odswiez_metryki_wypozyczen(cursor)
+            for k_id in set(zmienione):
+                cache_invalidate_books(k_id)
         # 1. Sprawdzenie użytkownika i blokada dla admina
         cursor.execute("SELECT rola FROM uzytkownicy WHERE id = %s;", (wypoz.uzytkownik_id,))
         user_row = cursor.fetchone()
