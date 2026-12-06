@@ -75,6 +75,14 @@ class DaneLogowania(BaseModel):
     login: str
     haslo: str
 
+class ZgloszenieZwrotu(BaseModel):
+    uzytkownik_id: Optional[int] = None
+
+class PrzyjecieZwrotu(BaseModel):
+    admin_id: Optional[int] = None
+    kara_dodatkowa: float = 0.0
+    uwagi: Optional[str] = None
+
 def zapisz_historie(cursor, ksiazka_id, akcja: str, szczegoly: str, wykonawca: str = "admin"):
     cursor.execute("""
         INSERT INTO historia_zmian (ksiazka_id, akcja, wykonawca, szczegoly)
@@ -107,9 +115,17 @@ def cache_invalidate_books(ksiazka_id: Optional[int] = None):
 
 def odswiez_metryki_wypozyczen(cursor) -> None:
     stany = {"wypożyczono": 0, "zarezerwowano": 0}
-    cursor.execute("SELECT typ, COUNT(*) FROM wypozyczenia GROUP BY typ;")
-    for typ_wyp, ile in cursor.fetchall():
-        stany[typ_wyp] = ile
+    cursor.execute("""
+        SELECT typ, COUNT(*) AS ile
+        FROM wypozyczenia
+        WHERE status IN ('wypozyczone', 'zarezerwowane', 'gotowa_do_odbioru', 'oczekuje_na_zwrot')
+        GROUP BY typ;
+    """)
+    for wiersz in cursor.fetchall():
+        if isinstance(wiersz, dict):
+            stany[wiersz["typ"]] = wiersz["ile"]
+        else:
+            stany[wiersz[0]] = wiersz[1]
     for typ_wyp, ile in stany.items():
         AKTYWNE_WYPOZYCZENIA.labels(typ=typ_wyp).set(ile)
 
@@ -886,6 +902,117 @@ def anuluj_rezerwacje(wypozyczenie_id: int):
         cursor.close()
         conn.close()
 
+@app.post("/wypozyczenia/{wypozyczenie_id}/zglos-zwrot")
+def zglos_zwrot(wypozyczenie_id: int, dane: Optional[ZgloszenieZwrotu] = None):
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cursor.execute(
+            """
+            SELECT id, ksiazka_id, uzytkownik_id, status, termin_zwrotu
+            FROM wypozyczenia
+            WHERE id = %s;
+            """,
+            (wypozyczenie_id,),
+        )
+        wypoz = cursor.fetchone()
+        if not wypoz:
+            raise HTTPException(status_code=404, detail="Wypożyczenie o podanym ID nie istnieje")
+
+        if dane and dane.uzytkownik_id is not None and wypoz["uzytkownik_id"] != dane.uzytkownik_id:
+            raise HTTPException(status_code=403, detail="Możesz zgłosić zwrot tylko własnego wypożyczenia.")
+
+        if wypoz["status"] != "wypozyczone":
+            raise HTTPException(status_code=400, detail="Można zgłosić zwrot tylko dla pozycji ze statusem 'wypozyczone'.")
+
+        cursor.execute(
+            """
+            UPDATE wypozyczenia
+            SET status = 'oczekuje_na_zwrot',
+                data_zwrotu = CURRENT_TIMESTAMP,
+                kara = CASE
+                    WHEN termin_zwrotu IS NOT NULL AND termin_zwrotu < CURRENT_TIMESTAMP
+                    THEN ROUND(GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - termin_zwrotu)) / 86400)) * 1.00, 2)
+                    ELSE 0.00
+                END
+            WHERE id = %s
+            RETURNING data_zwrotu, kara;
+            """,
+            (wypozyczenie_id,),
+        )
+        wynik = cursor.fetchone()
+        conn.commit()
+        odswiez_metryki_wypozyczen(cursor)
+
+        return {
+            "id": wypozyczenie_id,
+            "status": "oczekuje_na_zwrot",
+            "data_zwrotu": wynik["data_zwrotu"],
+            "kara_za_spoznienie": float(wynik["kara"]),
+        }
+    finally:
+        cursor.close()
+        conn.close()
+
+@app.post("/wypozyczenia/{wypozyczenie_id}/przyjmij-zwrot")
+def przyjmij_zwrot(wypozyczenie_id: int, dane: Optional[PrzyjecieZwrotu] = None):
+    dane = dane or PrzyjecieZwrotu()
+    if dane.kara_dodatkowa < 0:
+        raise HTTPException(status_code=400, detail="Kara dodatkowa nie może być ujemna.")
+
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        if dane.admin_id is not None:
+            cursor.execute("SELECT rola FROM uzytkownicy WHERE id = %s;", (dane.admin_id,))
+            admin_row = cursor.fetchone()
+            if not admin_row or admin_row["rola"] != "admin":
+                raise HTTPException(status_code=403, detail="Tylko bibliotekarz (admin) może przyjąć zwrot książki.")
+
+        cursor.execute(
+            "SELECT id, ksiazka_id, status FROM wypozyczenia WHERE id = %s;",
+            (wypozyczenie_id,),
+        )
+        wypoz = cursor.fetchone()
+        if not wypoz:
+            raise HTTPException(status_code=404, detail="Wypożyczenie o podanym ID nie istnieje")
+
+        if wypoz["status"] != "oczekuje_na_zwrot":
+            raise HTTPException(status_code=400, detail="Można przyjąć zwrot tylko dla pozycji ze statusem 'oczekuje_na_zwrot'.")
+
+        uwagi_clean = dane.uwagi.strip() if dane.uwagi and dane.uwagi.strip() else None
+
+        cursor.execute(
+            """
+            UPDATE wypozyczenia
+            SET status = 'zwrocone',
+                kara = ROUND(kara + %s::numeric, 2),
+                uwagi_zwrotu = %s
+            WHERE id = %s
+            RETURNING kara, uwagi_zwrotu;
+            """,
+            (dane.kara_dodatkowa, uwagi_clean, wypozyczenie_id),
+        )
+        wynik = cursor.fetchone()
+
+        nastepny_id = przekaz_kolejnej_osobie(cursor, wypoz["ksiazka_id"])
+
+        conn.commit()
+        odswiez_metryki_wypozyczen(cursor)
+        cache_invalidate_books(wypoz["ksiazka_id"])
+        CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
+
+        return {
+            "id": wypozyczenie_id,
+            "status": "zwrocone",
+            "kara_calkowita": float(wynik["kara"]),
+            "uwagi_zwrotu": wynik["uwagi_zwrotu"],
+            "przekazano_wypozyczeniu_id": nastepny_id,
+        }
+    finally:
+        cursor.close()
+        conn.close()
+        
 @app.get("/ksiazki/{ksiazka_id}/history")
 def pobierz_historie_ksiazek(ksiazka_id: int):
     conn = polacz_z_db()
