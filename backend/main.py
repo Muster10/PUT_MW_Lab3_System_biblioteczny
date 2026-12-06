@@ -113,6 +113,53 @@ def odswiez_metryki_wypozyczen(cursor) -> None:
     for typ_wyp, ile in stany.items():
         AKTYWNE_WYPOZYCZENIA.labels(typ=typ_wyp).set(ile)
 
+def przekaz_kolejnej_osobie(cursor, ksiazka_id: int) -> Optional[int]:
+    cursor.execute(
+        """
+        SELECT id FROM wypozyczenia
+        WHERE ksiazka_id = %s AND status = 'zarezerwowane'
+        ORDER BY data_wypozyczenia ASC, id ASC
+        LIMIT 1;
+        """,
+        (ksiazka_id,),
+    )
+    nastepny = cursor.fetchone()
+    if not nastepny:
+        return None
+
+    nastepny_id = nastepny["id"] if isinstance(nastepny, dict) else nastepny[0]
+    cursor.execute(
+        """
+        UPDATE wypozyczenia
+        SET status = 'gotowa_do_odbioru',
+            typ = 'zarezerwowano',
+            termin_zwrotu = CURRENT_TIMESTAMP + INTERVAL '48 hours'
+        WHERE id = %s;
+        """,
+        (nastepny_id,),
+    )
+    return nastepny_id
+
+
+def wygas_nieodebrane_rezerwacje(cursor) -> list:
+    cursor.execute(
+        """
+        UPDATE wypozyczenia
+        SET status = 'anulowane', termin_zwrotu = NULL
+        WHERE status = 'gotowa_do_odbioru'
+          AND termin_zwrotu IS NOT NULL
+          AND termin_zwrotu < CURRENT_TIMESTAMP
+        RETURNING ksiazka_id;
+        """
+    )
+    wygasle = cursor.fetchall()
+    zmienione_ksiazki = []
+    for wiersz in wygasle:
+        k_id = wiersz["ksiazka_id"] if isinstance(wiersz, dict) else wiersz[0]
+        zmienione_ksiazki.append(k_id)
+        przekaz_kolejnej_osobie(cursor, k_id)
+    return zmienione_ksiazki
+
 def hashuj_haslo(haslo: str) -> str:
     sol = secrets.token_hex(16)
     dk = hashlib.pbkdf2_hmac("sha256", haslo.encode("utf-8"), sol.encode("utf-8"), 100_000)
@@ -574,30 +621,85 @@ def zaloguj_uzytkownika(dane: DaneLogowania):
         "rola": uzytkownik["rola"],
     }
 
+@app.get("/wypozyczenia")
+def pobierz_wszystkie_wypozyczenia(status: Optional[str] = None):
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        zmienione = wygas_nieodebrane_rezerwacje(cursor)
+        if zmienione:
+            conn.commit()
+            for k_id in set(zmienione):
+                cache_invalidate_books(k_id)
+
+        warunek = ""
+        parametry = []
+        if status:
+            warunek = "WHERE w.status = %s"
+            parametry.append(status.strip())
+
+        cursor.execute(
+            f"""
+            SELECT
+                w.id, w.ksiazka_id, k.tytul, w.uzytkownik_id, u.login,
+                w.typ, w.status, w.data_wypozyczenia, w.termin_zwrotu,
+                w.data_zwrotu, w.kara, w.kara_oplacona, w.uwagi_zwrotu, w.sposob_oplacenia,
+                CASE
+                    WHEN w.status = 'wypozyczone' AND w.termin_zwrotu < CURRENT_TIMESTAMP
+                    THEN ROUND(GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - w.termin_zwrotu)) / 86400)) * 1.00, 2)
+                    ELSE w.kara
+                END AS kara_biezaca
+            FROM wypozyczenia w
+            JOIN ksiazki k ON w.ksiazka_id = k.id
+            JOIN uzytkownicy u ON w.uzytkownik_id = u.id
+            {warunek}
+            ORDER BY w.data_wypozyczenia DESC, w.id DESC;
+            """,
+            tuple(parametry),
+        )
+        return cursor.fetchall()
+    finally:
+        cursor.close()
+        conn.close()
+
+
 @app.get("/wypozyczenia/{uzytkownik_id}")
 def pobierz_wypozyczenia_uzytkownika(uzytkownik_id: int):
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        zmienione = wygas_nieodebrane_rezerwacje(cursor)
+        if zmienione:
+            conn.commit()
+            for k_id in set(zmienione):
+                cache_invalidate_books(k_id)
 
-    cursor.execute("SELECT id FROM uzytkownicy WHERE id = %s;", (uzytkownik_id,))
-    if not cursor.fetchone():
+        cursor.execute("SELECT id FROM uzytkownicy WHERE id = %s;", (uzytkownik_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="Użytkownik o podanym ID nie istnieje")
+
+        cursor.execute(
+            """
+            SELECT
+                w.id, w.ksiazka_id, k.tytul, w.typ, w.status,
+                w.data_wypozyczenia, w.termin_zwrotu, w.data_zwrotu,
+                w.kara, w.kara_oplacona, w.uwagi_zwrotu, w.sposob_oplacenia,
+                CASE
+                    WHEN w.status = 'wypozyczone' AND w.termin_zwrotu < CURRENT_TIMESTAMP
+                    THEN ROUND(GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - w.termin_zwrotu)) / 86400)) * 1.00, 2)
+                    ELSE w.kara
+                END AS kara_biezaca
+            FROM wypozyczenia w
+            JOIN ksiazki k ON w.ksiazka_id = k.id
+            WHERE w.uzytkownik_id = %s
+            ORDER BY w.data_wypozyczenia DESC, w.id DESC;
+            """,
+            (uzytkownik_id,),
+        )
+        return cursor.fetchall()
+    finally:
         cursor.close()
         conn.close()
-        raise HTTPException(status_code=404, detail="Użytkownik o podanym ID nie istnieje")
-
-    cursor.execute("""
-        SELECT w.ksiazka_id, k.tytul, w.typ, w.data_wypozyczenia
-        FROM wypozyczenia w
-        JOIN ksiazki k ON w.ksiazka_id = k.id
-        WHERE w.uzytkownik_id = %s;
-        """, (uzytkownik_id,)
-    )
-
-    dane = cursor.fetchall()
-    cursor.close()
-    conn.close()
-
-    return dane
 
 @app.post("/wypozyczenia", status_code=201)
 def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
@@ -699,6 +801,91 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
         cursor.close()
         conn.close()
 
+@app.post("/wypozyczenia/{wypozyczenie_id}/potwierdz")
+def potwierdz_odbior(wypozyczenie_id: int):
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        zmienione = wygas_nieodebrane_rezerwacje(cursor)
+        if zmienione:
+            conn.commit()
+            for k_id in set(zmienione):
+                cache_invalidate_books(k_id)
+
+        cursor.execute(
+            "SELECT id, ksiazka_id, status FROM wypozyczenia WHERE id = %s;",
+            (wypozyczenie_id,),
+        )
+        wypoz = cursor.fetchone()
+        if not wypoz:
+            raise HTTPException(status_code=404, detail="Wypożyczenie o podanym ID nie istnieje")
+        if wypoz["status"] != "gotowa_do_odbioru":
+            raise HTTPException(status_code=400, detail="Można potwierdzić tylko pozycję ze statusem 'gotowa_do_odbioru'.")
+
+        cursor.execute(
+            """
+            UPDATE wypozyczenia
+            SET status = 'wypozyczone',
+                typ = 'wypożyczono',
+                termin_zwrotu = CURRENT_TIMESTAMP + INTERVAL '14 days'
+            WHERE id = %s
+            RETURNING termin_zwrotu;
+            """,
+            (wypozyczenie_id,),
+        )
+        termin_zwrotu = cursor.fetchone()["termin_zwrotu"]
+        conn.commit()
+        odswiez_metryki_wypozyczen(cursor)
+        cache_invalidate_books(wypoz["ksiazka_id"])
+        CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
+
+        return {
+            "id": wypozyczenie_id,
+            "status": "wypozyczone",
+            "termin_zwrotu": termin_zwrotu,
+        }
+    finally:
+        cursor.close()
+        conn.close()
+
+
+@app.post("/wypozyczenia/{wypozyczenie_id}/anuluj")
+def anuluj_rezerwacje(wypozyczenie_id: int):
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cursor.execute(
+            "SELECT id, ksiazka_id, status FROM wypozyczenia WHERE id = %s;",
+            (wypozyczenie_id,),
+        )
+        wypoz = cursor.fetchone()
+        if not wypoz:
+            raise HTTPException(status_code=404, detail="Wypożyczenie o podanym ID nie istnieje")
+        if wypoz["status"] not in ("zarezerwowane", "gotowa_do_odbioru"):
+            raise HTTPException(status_code=400, detail="Można anulować tylko aktywną rezerwację lub pozycję gotową do odbioru.")
+
+        cursor.execute(
+            """
+            UPDATE wypozyczenia
+            SET status = 'anulowane', termin_zwrotu = NULL
+            WHERE id = %s;
+            """,
+            (wypozyczenie_id,),
+        )
+
+        if wypoz["status"] == "gotowa_do_odbioru":
+            przekaz_kolejnej_osobie(cursor, wypoz["ksiazka_id"])
+
+        conn.commit()
+        odswiez_metryki_wypozyczen(cursor)
+        cache_invalidate_books(wypoz["ksiazka_id"])
+        CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
+
+        return {"id": wypozyczenie_id, "status": "anulowane"}
+    finally:
+        cursor.close()
+        conn.close()
+
 @app.get("/ksiazki/{ksiazka_id}/history")
 def pobierz_historie_ksiazek(ksiazka_id: int):
     conn = polacz_z_db()
@@ -788,7 +975,7 @@ def pobierz_cala_historie(
 
 
 
-# TODO: Nowa logika POST /wypozyczenia — Zablokuj wypożyczanie dla admina (403), użytkowników z nieopłaconymi karami oraz duplikaty tej samej książki. Jeśli są wolne sztuki, twórz wypozyczone (+14 dni), a przy 0 sztuk zapisuj do kolejki zarezerwowane i czyść cache Redis.
+
 
 # TODO: Dodaj automatyczne wygaszanie nieodebranych pozycji (gotowa_do_odbioru po 48 h) z przekazaniem egzemplarza kolejnej osobie. Rozszerz GET /wypozyczenia/{id} o statusy i kary na żywo, dodaj GET /wypozyczenia (dla admina) oraz endpointy /potwierdz i /anuluj.
 
