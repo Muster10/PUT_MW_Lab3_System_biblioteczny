@@ -23,6 +23,12 @@ function FormatujDate(dataIso) {
     });
 }
 
+function FormatujRole(rola) {
+    if (rola == "admin") return "Bibliotekarz";
+    if (rola == "user") return "Czytelnik";
+    return rola;
+}
+
 async function OdswiezWidokPoAkcji() {
     let otwarteId = aktualnaKsiazkaSzczegoly ? aktualnaKsiazkaSzczegoly.id : null;
     await SprawdzSesje();
@@ -71,7 +77,7 @@ async function SprawdzSesje() {
             daneProfilu.innerHTML = `
                 <p>ID konta: <b>${uzytkownik.id}</b></p>
                 <p>Login: <b>${uzytkownik.login}</b></p>
-                <p>Rola: <b>${uzytkownik.rola}</b></p>
+                <p>Rola: <b>${FormatujRole(uzytkownik.rola)}</b></p>
                 <p class="info-status">Konto bibliotekarza służy do zarządzania katalogiem, zwrotami i karami.</p>
             `;
             return;
@@ -122,7 +128,7 @@ async function SprawdzSesje() {
         let html = `
             <p>ID konta: <b>${uzytkownik.id}</b></p>
             <p>Login: <b>${uzytkownik.login}</b></p>
-            <p>Rola: <b>${uzytkownik.rola}</b></p>
+            <p>Rola: <b>${FormatujRole(uzytkownik.rola)}</b></p>
             <p>Zaległości do zapłaty: <b class="${sumaZaleglosci > 0 ? 'tekst-kara' : ''}">${sumaZaleglosci.toFixed(2)} PLN</b></p>
         `;
 
@@ -546,6 +552,23 @@ function ZaladujDoEdycji() {
         document.getElementById("kolor-ksiazki").value = k.kolor_okladki;
     }
     document.getElementById("btn-zapisz-ksiazke").innerText = "Zapisz zmiany (ID: " + k.id + ")";
+}
+
+async function UsunKsiazke(idKsiazki) {
+    try {
+        let response = await fetch("/api/ksiazki/" + idKsiazki, {
+            method: "DELETE"
+        });
+
+        if (response.ok) {
+            aktualnaKsiazkaSzczegoly = null;
+            document.getElementById("szczegoly-pozycji").innerHTML = "<p>Usunięto pozycję z bazy.</p>";
+            await PobierzKatalog();
+            await SprawdzSesje();
+        }
+    } catch (error) {
+        console.error(error);
+    }
 }
 
 async function PokazHistorieKsiazki(idKsiazki) {
