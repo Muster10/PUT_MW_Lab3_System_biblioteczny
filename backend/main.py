@@ -69,7 +69,7 @@ class NowyUzytkownik(BaseModel):
 class NoweWypozyczenie(BaseModel):
     ksiazka_id: int
     uzytkownik_id: int
-    typ: str
+    typ: Optional[str] = None
 
 class DaneLogowania(BaseModel):
     login: str
@@ -605,42 +605,99 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
     cursor = conn.cursor()
 
     try:
+        # 1. Sprawdzenie użytkownika i blokada dla admina
+        cursor.execute("SELECT rola FROM uzytkownicy WHERE id = %s;", (wypoz.uzytkownik_id,))
+        user_row = cursor.fetchone()
+        if not user_row:
+            raise HTTPException(status_code=400, detail="Nie ma takiego użytkownika w bazie")
+        if user_row[0] == "admin":
+            raise HTTPException(status_code=403, detail="Konto bibliotekarza (admin) nie może wypożyczać ani rezerwować książek.")
+
+        # 2. Blokada dla użytkowników z nieopłaconymi karami
         cursor.execute(
             """
             SELECT 1 FROM wypozyczenia
-            WHERE ksiazka_id = %s AND  uzytkownik_id = %s
+            WHERE uzytkownik_id = %s AND kara > 0 AND kara_oplacona = FALSE
+            LIMIT 1;
             """,
-            (wypoz.ksiazka_id, wypoz.uzytkownik_id)
+            (wypoz.uzytkownik_id,),
         )
-
         if cursor.fetchone() is not None:
-            cursor.close()
-            conn.close()
-            raise HTTPException(status_code=400, detail="Masz już tę pozycję na liście wypożyczeń.")
+            raise HTTPException(status_code=403, detail="Masz nieopłacone kary. Ureguluj zaległości przed kolejnym wypożyczeniem.")
 
+        # 3. Sprawdzenie czy książka istnieje i ile ma egzemplarzy
+        cursor.execute("SELECT liczba_egzemplarzy FROM ksiazki WHERE id = %s;", (wypoz.ksiazka_id,))
+        book_row = cursor.fetchone()
+        if not book_row:
+            raise HTTPException(status_code=400, detail="Nie ma takiej książki w bazie")
+        liczba_egzemplarzy = book_row[0]
+
+        # 4. Blokada aktywnego duplikatu tej samej książki
         cursor.execute(
-            "INSERT INTO wypozyczenia (ksiazka_id, uzytkownik_id, typ) VALUES (%s, %s, %s) RETURNING id;",
-            (wypoz.ksiazka_id, wypoz.uzytkownik_id, wypoz.typ)
+            """
+            SELECT 1 FROM wypozyczenia
+            WHERE ksiazka_id = %s AND uzytkownik_id = %s
+              AND status IN ('wypozyczone', 'zarezerwowane', 'gotowa_do_odbioru', 'oczekuje_na_zwrot')
+            LIMIT 1;
+            """,
+            (wypoz.ksiazka_id, wypoz.uzytkownik_id),
         )
-        nowe_id = cursor.fetchone()[0]
+        if cursor.fetchone() is not None:
+            raise HTTPException(status_code=400, detail="Masz już tę pozycję na liście wypożyczeń lub rezerwacji.")
+
+        # 5. Wyliczenie dostępności i wybór statusu (wypożyczenie vs kolejka)
+        cursor.execute(
+            """
+            SELECT COUNT(*) FROM wypozyczenia
+            WHERE ksiazka_id = %s
+              AND status IN ('wypozyczone', 'oczekuje_na_zwrot', 'gotowa_do_odbioru');
+            """,
+            (wypoz.ksiazka_id,),
+        )
+        zajete = cursor.fetchone()[0]
+        dostepne = max(0, liczba_egzemplarzy - zajete)
+
+        if dostepne >= 1:
+            status = "wypozyczone"
+            typ_opis = "wypożyczono"
+            cursor.execute(
+                """
+                INSERT INTO wypozyczenia (ksiazka_id, uzytkownik_id, typ, status, termin_zwrotu)
+                VALUES (%s, %s, %s, %s, CURRENT_TIMESTAMP + INTERVAL '14 days')
+                RETURNING id, termin_zwrotu;
+                """,
+                (wypoz.ksiazka_id, wypoz.uzytkownik_id, typ_opis, status),
+            )
+        else:
+            status = "zarezerwowane"
+            typ_opis = "zarezerwowano"
+            cursor.execute(
+                """
+                INSERT INTO wypozyczenia (ksiazka_id, uzytkownik_id, typ, status, termin_zwrotu)
+                VALUES (%s, %s, %s, %s, NULL)
+                RETURNING id, termin_zwrotu;
+                """,
+                (wypoz.ksiazka_id, wypoz.uzytkownik_id, typ_opis, status),
+            )
+
+        nowe_id, termin_zwrotu = cursor.fetchone()
         conn.commit()
         odswiez_metryki_wypozyczen(cursor)
 
-    except psycopg2.errors.ForeignKeyViolation:
-        conn.rollback() #cofa transakcje w wyniku błędu
+        cache_invalidate_books(wypoz.ksiazka_id)
+        CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
+
+        return {
+            "id": nowe_id,
+            "ksiazka_id": wypoz.ksiazka_id,
+            "uzytkownik_id": wypoz.uzytkownik_id,
+            "typ": typ_opis,
+            "status": status,
+            "termin_zwrotu": termin_zwrotu,
+        }
+    finally:
         cursor.close()
         conn.close()
-        raise HTTPException(status_code=400, detail="Nie ma takiej książki lub użytkownika w bazie")
-
-    cursor.close()
-    conn.close()
-
-    return {
-        "id": nowe_id,
-        "ksiazka_id": wypoz.ksiazka_id,
-        "uzytkownik_id": wypoz.uzytkownik_id,
-        "typ": wypoz.typ
-    }
 
 @app.get("/ksiazki/{ksiazka_id}/history")
 def pobierz_historie_ksiazek(ksiazka_id: int):
@@ -729,7 +786,7 @@ def pobierz_cala_historie(
 # docker-compose down -v
 
 
-# TODO: Dodaj kolumnę liczba_egzemplarzy do ksiazki oraz kolumny statusu, terminów i kar do wypozyczenia (przez ALTER TABLE ... ADD COLUMN IF NOT EXISTS). Zwracaj w GET /ksiazki liczbę dostępnych sztuk i długość kolejki.
+
 
 # TODO: Nowa logika POST /wypozyczenia — Zablokuj wypożyczanie dla admina (403), użytkowników z nieopłaconymi karami oraz duplikaty tej samej książki. Jeśli są wolne sztuki, twórz wypozyczone (+14 dni), a przy 0 sztuk zapisuj do kolejki zarezerwowane i czyść cache Redis.
 
