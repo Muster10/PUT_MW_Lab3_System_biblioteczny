@@ -51,6 +51,11 @@ AKTYWNE_WYPOZYCZENIA = Gauge(
     "Aktualna liczba wypozyczen i rezerwacji w bazie",
     ["typ"],
 )
+WYPOZYCZENIA_OPERACJE_TOTAL = Counter(
+    "biblioteka_wypozyczenia_operacje_total",
+    "Liczba operacji na wypozyczeniach, rezerwacjach, zwrotach i karach",
+    ["akcja"],
+)
 
 def polacz_z_db():
     return psycopg2.connect(DATABASE_URL)
@@ -82,6 +87,9 @@ class PrzyjecieZwrotu(BaseModel):
     admin_id: Optional[int] = None
     kara_dodatkowa: float = 0.0
     uwagi: Optional[str] = None
+
+class OplacenieKary(BaseModel):
+    wykonawca_id: int
 
 def zapisz_historie(cursor, ksiazka_id, akcja: str, szczegoly: str, wykonawca: str = "admin"):
     cursor.execute("""
@@ -801,6 +809,9 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
         nowe_id, termin_zwrotu = cursor.fetchone()
         conn.commit()
         odswiez_metryki_wypozyczen(cursor)
+        WYPOZYCZENIA_OPERACJE_TOTAL.labels(
+            akcja="wypozyczenie" if status == "wypozyczone" else "rezerwacja"
+        ).inc()
 
         cache_invalidate_books(wypoz.ksiazka_id)
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
@@ -852,6 +863,7 @@ def potwierdz_odbior(wypozyczenie_id: int):
         termin_zwrotu = cursor.fetchone()["termin_zwrotu"]
         conn.commit()
         odswiez_metryki_wypozyczen(cursor)
+        WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="potwierdzenie").inc()
         cache_invalidate_books(wypoz["ksiazka_id"])
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
 
@@ -894,6 +906,7 @@ def anuluj_rezerwacje(wypozyczenie_id: int):
 
         conn.commit()
         odswiez_metryki_wypozyczen(cursor)
+        WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="anulowanie").inc()
         cache_invalidate_books(wypoz["ksiazka_id"])
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
 
@@ -943,7 +956,7 @@ def zglos_zwrot(wypozyczenie_id: int, dane: Optional[ZgloszenieZwrotu] = None):
         wynik = cursor.fetchone()
         conn.commit()
         odswiez_metryki_wypozyczen(cursor)
-
+        WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="zgloszenie_zwrotu").inc()
         return {
             "id": wypozyczenie_id,
             "status": "oczekuje_na_zwrot",
@@ -999,6 +1012,7 @@ def przyjmij_zwrot(wypozyczenie_id: int, dane: Optional[PrzyjecieZwrotu] = None)
 
         conn.commit()
         odswiez_metryki_wypozyczen(cursor)
+        WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="zwrot").inc()
         cache_invalidate_books(wypoz["ksiazka_id"])
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
 
@@ -1012,7 +1026,70 @@ def przyjmij_zwrot(wypozyczenie_id: int, dane: Optional[PrzyjecieZwrotu] = None)
     finally:
         cursor.close()
         conn.close()
-        
+
+@app.post("/wypozyczenia/{wypozyczenie_id}/oplac-kare")
+def oplac_kare(wypozyczenie_id: int, dane: OplacenieKary):
+    conn = polacz_z_db()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    try:
+        cursor.execute(
+            "SELECT id, rola FROM uzytkownicy WHERE id = %s;",
+            (dane.wykonawca_id,),
+        )
+        wykonawca = cursor.fetchone()
+        if not wykonawca:
+            raise HTTPException(status_code=404, detail="Użytkownik wykonujący operację nie istnieje")
+
+        cursor.execute(
+            """
+            SELECT id, uzytkownik_id, kara, kara_oplacona
+            FROM wypozyczenia
+            WHERE id = %s;
+            """,
+            (wypozyczenie_id,),
+        )
+        wypoz = cursor.fetchone()
+        if not wypoz:
+            raise HTTPException(status_code=404, detail="Wypożyczenie o podanym ID nie istnieje")
+
+        if wykonawca["rola"] == "admin":
+            sposob = "bibliotekarz"
+        elif wypoz["uzytkownik_id"] == dane.wykonawca_id:
+            sposob = "online"
+        else:
+            raise HTTPException(
+                status_code=403,
+                detail="Możesz opłacić tylko własną karę lub zdjąć ją jako bibliotekarz (admin).",
+            )
+
+        if float(wypoz["kara"]) <= 0:
+            raise HTTPException(status_code=400, detail="To wypożyczenie nie ma naliczonej kary do opłacenia.")
+
+        if wypoz["kara_oplacona"]:
+            raise HTTPException(status_code=400, detail="Kara dla tego wypożyczenia została już opłacona.")
+
+        cursor.execute(
+            """
+            UPDATE wypozyczenia
+            SET kara_oplacona = TRUE,
+                sposob_oplacenia = %s
+            WHERE id = %s;
+            """,
+            (sposob, wypozyczenie_id),
+        )
+        conn.commit()
+        WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="oplacenie_kary").inc()
+
+        return {
+            "id": wypozyczenie_id,
+            "kara": float(wypoz["kara"]),
+            "kara_oplacona": True,
+            "sposob_oplacenia": sposob,
+        }
+    finally:
+        cursor.close()
+        conn.close() 
+
 @app.get("/ksiazki/{ksiazka_id}/history")
 def pobierz_historie_ksiazek(ksiazka_id: int):
     conn = polacz_z_db()
