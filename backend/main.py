@@ -1219,3 +1219,9 @@ def pobierz_cala_historie(
 
 # docker compose up --build -d
 # docker-compose down -v
+
+# Dodanie danych testowych dla prezentacji:
+# Get-Content demo_seed.sql | docker compose exec -T db psql -U postgres -d biblioteka
+
+# Wyszyczenie cache:
+# docker compose exec redis redis-cli FLUSHDB
