@@ -157,6 +157,43 @@
       ],
       "title": "Próby logowania (sukces / błąd)",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (akcja) (biblioteka_wypozyczenia_operacje_total)",
+          "legendFormat": "{{akcja}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Operacje na wypożyczeniach, rezerwacjach, zwrotach i karach",
+      "type": "timeseries"
     }
   ],
   "schemaVersion": 39,
