@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zarządzanie zwrotami i karami - Biblioteka Omnibus</title>
+    <link rel="icon" href="Logo.png" type="image/png">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="baner">
+            <div class="baner-left">
+                <img src="Logo.png" alt="Logo Omnibus" class="Logo">
+                <h1>Biblioteka Omnibus</h1>
+            </div>
+            <div class="baner-right">
+                <span id="powitanie-uzytkownika"></span>
+                <a href="index.html" class="btn btn-light">Powrót do katalogu</a>
+                <a href="historia.html" class="btn btn-light">Historia zmian</a>
+                <input type="button" id="btn-wyloguj" value="Wyloguj" onclick="Wyloguj()" class="btn btn-light" style="display: none;">
+            </div>
+        </div>
+
+        <div class="historia-main">
+            <div id="brak-dostepu" class="historia-box" style="display: none;">
+                <h2>Brak dostępu</h2>
+                <p class="info-puste">Ta strona jest dostępna wyłącznie dla zalogowanego administratora.</p>
+                <a href="index.html" class="btn btn-red">Wróć na stronę główną</a>
+            </div>
+
+            <div id="panel-zwrotow" style="display: none;">
+                <p id="zwroty-komunikat" class="zwroty-komunikat"></p>
+
+                <!-- SEKCJA 1: ZWROTY OCZEKUJĄCE NA WERYFIKACJĘ -->
+                <div class="historia-box sekcja-admin-box">
+                    <h2>Zwroty oczekujące na weryfikację</h2>
+                    <p id="oczekujace-licznik" class="historia-licznik"></p>
+                    <div class="tabela-wrapper">
+                        <table class="tabela-historii">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Czytelnik</th>
+                                    <th>Książka</th>
+                                    <th>Zgłoszono</th>
+                                    <th>Kara za spóźnienie</th>
+                                    <th>Ocena stanu</th>
+                                    <th>Akcja</th>
+                                </tr>
+                            </thead>
+                            <tbody id="zwroty-oczekujace-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- SEKCJA 2: NIEOPŁACONE KARY -->
+                <div class="historia-box sekcja-admin-box">
+                    <h2>Nieopłacone kary czytelników</h2>
+                    <p id="kary-licznik" class="historia-licznik"></p>
+                    <div class="tabela-wrapper">
+                        <table class="tabela-historii">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Czytelnik</th>
+                                    <th>Książka</th>
+                                    <th>Kwota kary</th>
+                                    <th>Uwagi</th>
+                                    <th>Akcja</th>
+                                </tr>
+                            </thead>
+                            <tbody id="kary-tabela-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- SEKCJA 3: PODGLĄD WSZYSTKICH WYPOŻYCZEŃ -->
+                <div class="historia-box">
+                    <h2>Wszystkie wypożyczenia i rezerwacje</h2>
+                    <div class="historia-filtry">
+                        <div class="filtr-pole">
+                            <label for="filtr-status-wyp">Filtruj po statusie:</label>
+                            <select id="filtr-status-wyp" onchange="RenderujWszystkieWypozyczenia()">
+                                <option value="">Wszystkie</option>
+                                <option value="wypozyczone">Wypożyczone</option>
+                                <option value="oczekuje_na_zwrot">Oczekuje na zwrot</option>
+                                <option value="gotowa_do_odbioru">Gotowa do odbioru</option>
+                                <option value="zarezerwowane">W kolejce (zarezerwowane)</option>
+                                <option value="zwrocone">Zwrócone</option>
+                                <option value="anulowane">Anulowane</option>
+                            </select>
+                        </div>
+                    </div>
+                    <p id="wszystkie-licznik" class="historia-licznik"></p>
+                    <div class="tabela-wrapper">
+                        <table class="tabela-historii">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Czytelnik</th>
+                                    <th>Książka</th>
+                                    <th>Status</th>
+                                    <th>Termin</th>
+                                    <th>Kara</th>
+                                </tr>
+                            </thead>
+                            <tbody id="wszystkie-wyp-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="footer">
+            <p>Autorzy : Bartosz Hauff i Adam Musiał</p>
+        </div>
+    </div>
+
+    <script src="zwroty.js"></script>
+</body>
+</html>

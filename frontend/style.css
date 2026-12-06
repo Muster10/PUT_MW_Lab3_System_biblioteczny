@@ -701,3 +701,81 @@ input[type="color"].input-pole {
     padding: 6px 12px;
     font-size: 12px;
 }
+.sekcja-admin-box {
+    margin-bottom: 25px;
+}
+
+.zwroty-komunikat {
+    font-size: 14px;
+    font-weight: bold;
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin: 0 0 18px 0;
+}
+
+.zwroty-komunikat:empty {
+    display: none;
+}
+
+.komunikat-sukces {
+    background-color: #e6f4ea;
+    color: #1e7e34;
+    border: 1px solid #b7dfbf;
+}
+
+.komunikat-blad {
+    background-color: #fdecea;
+    color: #b71c1c;
+    border: 1px solid #f5c2c0;
+}
+
+.ocena-zwrotu {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 210px;
+}
+
+.ocena-zwrotu select,
+.pola-uszkodzenia input {
+    padding: 6px 8px;
+    border: 1px solid #cccccc;
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+.pola-uszkodzenia {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.status-wypozyczone {
+    background-color: #e3f2fd;
+    color: #1565c0;
+}
+
+.status-oczekuje_na_zwrot {
+    background-color: #fff4e5;
+    color: #b26a00;
+}
+
+.status-gotowa_do_odbioru {
+    background-color: #e6f4ea;
+    color: #1e7e34;
+}
+
+.status-zarezerwowane {
+    background-color: #f3e5f5;
+    color: #6a1b9a;
+}
+
+.status-zwrocone {
+    background-color: #eeeeee;
+    color: #424242;
+}
+
+.status-anulowane {
+    background-color: #fdecea;
+    color: #b71c1c;
+}
