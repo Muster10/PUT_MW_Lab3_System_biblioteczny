@@ -110,8 +110,8 @@
       },
       "targets": [
         {
-          "expr": "max by (typ) (biblioteka_aktywne_wypozyczenia)",
-          "legendFormat": "{{typ}}",
+          "expr": "max by (status) (biblioteka_aktywne_wypozyczenia)",
+          "legendFormat": "{{status}}",
           "refId": "A"
         }
       ],

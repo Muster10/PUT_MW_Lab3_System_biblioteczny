@@ -8,10 +8,11 @@ from typing import Optional
 import json
 import redis
 from redis.exceptions import RedisError
-from prometheus_client import Counter, Gauge
+from prometheus_client import Counter, REGISTRY
 import hashlib
 import hmac
 import secrets
+from prometheus_client.core import GaugeMetricFamily
 
 app = FastAPI(title="Biblioteka", root_path="/api")
 Instrumentator().instrument(app).expose(app)
@@ -46,16 +47,46 @@ LOGOWANIA_TOTAL = Counter(
     ["wynik"],
 )
 
-AKTYWNE_WYPOZYCZENIA = Gauge(
-    "biblioteka_aktywne_wypozyczenia",
-    "Aktualna liczba wypozyczen i rezerwacji w bazie",
-    ["typ"],
-)
 WYPOZYCZENIA_OPERACJE_TOTAL = Counter(
     "biblioteka_wypozyczenia_operacje_total",
     "Liczba operacji na wypozyczeniach, rezerwacjach, zwrotach i karach",
     ["akcja"],
 )
+
+class AktywneWypozyczeniaCollector:
+    def collect(self):
+        metryka = GaugeMetricFamily(
+            "biblioteka_aktywne_wypozyczenia",
+            "Aktualna liczba wypozyczen i rezerwacji wg statusu",
+            labels=["status"],
+        )
+        stany = {
+            "wypozyczone": 0,
+            "zarezerwowane": 0,
+            "gotowa_do_odbioru": 0,
+            "oczekuje_na_zwrot": 0,
+        }
+        try:
+            conn = polacz_z_db()
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT status, COUNT(*)
+                FROM wypozyczenia
+                WHERE status IN ('wypozyczone', 'zarezerwowane', 'gotowa_do_odbioru', 'oczekuje_na_zwrot')
+                GROUP BY status;
+            """)
+            for status_wyp, ile in cursor.fetchall():
+                stany[status_wyp] = ile
+            cursor.close()
+            conn.close()
+        except Exception:
+            return
+
+        for status_wyp, ile in stany.items():
+            metryka.add_metric([status_wyp], ile)
+        yield metryka
+
+REGISTRY.register(AktywneWypozyczeniaCollector())
 
 def polacz_z_db():
     return psycopg2.connect(DATABASE_URL)
@@ -122,22 +153,6 @@ def cache_invalidate_books(ksiazka_id: Optional[int] = None):
     except RedisError:
         pass
 
-def odswiez_metryki_wypozyczen(cursor) -> None:
-    stany = {"wypożyczono": 0, "zarezerwowano": 0}
-    cursor.execute("""
-        SELECT typ, COUNT(*) AS ile
-        FROM wypozyczenia
-        WHERE status IN ('wypozyczone', 'zarezerwowane', 'gotowa_do_odbioru', 'oczekuje_na_zwrot')
-        GROUP BY typ;
-    """)
-    for wiersz in cursor.fetchall():
-        if isinstance(wiersz, dict):
-            stany[wiersz["typ"]] = wiersz["ile"]
-        else:
-            stany[wiersz[0]] = wiersz[1]
-    for typ_wyp, ile in stany.items():
-        AKTYWNE_WYPOZYCZENIA.labels(typ=typ_wyp).set(ile)
-
 def przekaz_kolejnej_osobie(cursor, ksiazka_id: int) -> Optional[int]:
     cursor.execute(
         """
@@ -164,7 +179,6 @@ def przekaz_kolejnej_osobie(cursor, ksiazka_id: int) -> Optional[int]:
         (nastepny_id,),
     )
     return nastepny_id
-
 
 def wygas_nieodebrane_rezerwacje(cursor) -> list:
     cursor.execute(
@@ -400,7 +414,6 @@ def utworz_tabele():
         """)
 
         conn.commit()
-        odswiez_metryki_wypozyczen(cursor)
 
     finally:
         cursor.execute("SELECT pg_advisory_unlock(123456);")
@@ -499,7 +512,6 @@ def health_check():
         return {"status": "ok"}
     except Exception as e:
         raise HTTPException(status_code=503, detail="Baza danych nie odpowiada")
-
 
 @app.post("/ksiazki", status_code=201)
 def dodaj_ksiazke(ksiazka: NowaKsiazka):
@@ -719,7 +731,6 @@ def pobierz_wszystkie_wypozyczenia(status: Optional[str] = None):
         cursor.close()
         conn.close()
 
-
 @app.get("/wypozyczenia/{uzytkownik_id}")
 def pobierz_wypozyczenia_uzytkownika(uzytkownik_id: int):
     conn = polacz_z_db()
@@ -768,7 +779,6 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
         zmienione = wygas_nieodebrane_rezerwacje(cursor)
         if zmienione:
             conn.commit()
-            odswiez_metryki_wypozyczen(cursor)
             for k_id in set(zmienione):
                 cache_invalidate_books(k_id)
         # 1. Sprawdzenie użytkownika i blokada dla admina
@@ -848,7 +858,6 @@ def dodaj_wypozyczenie(wypoz: NoweWypozyczenie):
 
         nowe_id, termin_zwrotu = cursor.fetchone()
         conn.commit()
-        odswiez_metryki_wypozyczen(cursor)
         WYPOZYCZENIA_OPERACJE_TOTAL.labels(
             akcja="wypozyczenie" if status == "wypozyczone" else "rezerwacja"
         ).inc()
@@ -902,7 +911,6 @@ def potwierdz_odbior(wypozyczenie_id: int):
         )
         termin_zwrotu = cursor.fetchone()["termin_zwrotu"]
         conn.commit()
-        odswiez_metryki_wypozyczen(cursor)
         WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="potwierdzenie").inc()
         cache_invalidate_books(wypoz["ksiazka_id"])
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
@@ -915,7 +923,6 @@ def potwierdz_odbior(wypozyczenie_id: int):
     finally:
         cursor.close()
         conn.close()
-
 
 @app.post("/wypozyczenia/{wypozyczenie_id}/anuluj")
 def anuluj_rezerwacje(wypozyczenie_id: int):
@@ -945,7 +952,6 @@ def anuluj_rezerwacje(wypozyczenie_id: int):
             przekaz_kolejnej_osobie(cursor, wypoz["ksiazka_id"])
 
         conn.commit()
-        odswiez_metryki_wypozyczen(cursor)
         WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="anulowanie").inc()
         cache_invalidate_books(wypoz["ksiazka_id"])
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
@@ -995,7 +1001,6 @@ def zglos_zwrot(wypozyczenie_id: int, dane: Optional[ZgloszenieZwrotu] = None):
         )
         wynik = cursor.fetchone()
         conn.commit()
-        odswiez_metryki_wypozyczen(cursor)
         WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="zgloszenie_zwrotu").inc()
         return {
             "id": wypozyczenie_id,
@@ -1051,7 +1056,6 @@ def przyjmij_zwrot(wypozyczenie_id: int, dane: Optional[PrzyjecieZwrotu] = None)
         nastepny_id = przekaz_kolejnej_osobie(cursor, wypoz["ksiazka_id"])
 
         conn.commit()
-        odswiez_metryki_wypozyczen(cursor)
         WYPOZYCZENIA_OPERACJE_TOTAL.labels(akcja="zwrot").inc()
         cache_invalidate_books(wypoz["ksiazka_id"])
         CACHE_ZDARZENIA_TOTAL.labels(zdarzenie="invalidate").inc()
@@ -1215,6 +1219,3 @@ def pobierz_cala_historie(
 
 # docker compose up --build -d
 # docker-compose down -v
-
-
-
