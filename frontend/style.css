@@ -72,6 +72,8 @@ html, body {
 .left {
     width: 30%;
     text-align: center;
+    display: flex;
+    flex-direction: column;
 }
 
 .middle {
@@ -126,9 +128,11 @@ html, body {
     text-align: left;
     display: grid;
     grid-template-columns: 100%;
+    align-content: start;
     gap: 15px;
     color: #555;
-    max-height: 450px;
+    flex: 1 1 0;
+    min-height: 450px;
     overflow-y: auto;
     padding-right: 8px;
 }
