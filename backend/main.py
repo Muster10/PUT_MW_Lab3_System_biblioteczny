@@ -295,6 +295,22 @@ def utworz_tabele():
             );
         """)
 
+        cursor.execute("""
+            ALTER TABLE ksiazki
+            ADD COLUMN IF NOT EXISTS liczba_egzemplarzy INTEGER NOT NULL DEFAULT 3;
+        """)
+
+        cursor.execute("""
+            ALTER TABLE wypozyczenia
+            ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'wypozyczone',
+            ADD COLUMN IF NOT EXISTS termin_zwrotu TIMESTAMP,
+            ADD COLUMN IF NOT EXISTS data_zwrotu TIMESTAMP,
+            ADD COLUMN IF NOT EXISTS kara NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+            ADD COLUMN IF NOT EXISTS kara_oplacona BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS uwagi_zwrotu TEXT,
+            ADD COLUMN IF NOT EXISTS sposob_oplacenia VARCHAR(20);
+        """)
+
         #synchronizacja licznika dla tabeli książek
         cursor.execute("SELECT setval('ksiazki_id_seq', (SELECT MAX(id) FROM ksiazki));")
 
@@ -328,7 +344,21 @@ def pobierz_ksiazki():
     
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor) #RealDictCursor zmienia wyniki SQL na słowniki i przez to FastAPI zamienia łatwo na JSON
-    cursor.execute("SELECT * FROM ksiazki ORDER BY id;")
+    cursor.execute("""
+        SELECT
+            k.*,
+            GREATEST(
+                0,
+                k.liczba_egzemplarzy - COUNT(w.id) FILTER (
+                    WHERE w.status IN ('wypozyczone', 'oczekuje_na_zwrot', 'gotowa_do_odbioru')
+                )
+            ) AS dostepne_sztuki,
+            COUNT(w.id) FILTER (WHERE w.status = 'zarezerwowane') AS dlugosc_kolejki
+        FROM ksiazki k
+        LEFT JOIN wypozyczenia w ON w.ksiazka_id = k.id
+        GROUP BY k.id
+        ORDER BY k.id;
+    """)
     dane = cursor.fetchall()
 
     cursor.close()
@@ -348,7 +378,21 @@ def pobierz_ksiazke(ksiazka_id: int):
 
     conn = polacz_z_db()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute("SELECT * FROM ksiazki where id=%s;",(ksiazka_id,))
+    cursor.execute("""
+        SELECT
+            k.*,
+            GREATEST(
+                0,
+                k.liczba_egzemplarzy - COUNT(w.id) FILTER (
+                    WHERE w.status IN ('wypozyczone', 'oczekuje_na_zwrot', 'gotowa_do_odbioru')
+                )
+            ) AS dostepne_sztuki,
+            COUNT(w.id) FILTER (WHERE w.status = 'zarezerwowane') AS dlugosc_kolejki
+        FROM ksiazki k
+        LEFT JOIN wypozyczenia w ON w.ksiazka_id = k.id
+        WHERE k.id = %s
+        GROUP BY k.id;
+    """, (ksiazka_id,))
     dane = cursor.fetchone()
     cursor.close()
     conn.close()
