@@ -1,6 +1,37 @@
 let mojeWypozyczenia = {};
 let aktualnaKsiazkaSzczegoly = null;
 
+const ETYKIETY_STATUSOW = {
+    wypozyczone: "wypożyczona",
+    zarezerwowane: "w kolejce",
+    gotowa_do_odbioru: "gotowa do odbioru",
+    oczekuje_na_zwrot: "oczekuje na zwrot",
+    zwrocone: "zwrócona",
+    anulowane: "anulowana"
+};
+
+const AKTYWNE_STATUSY = ["wypozyczone", "zarezerwowane", "gotowa_do_odbioru", "oczekuje_na_zwrot"];
+
+function FormatujDate(dataIso) {
+    if (!dataIso) return "—";
+    return new Date(dataIso).toLocaleString("pl-PL", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+}
+
+async function OdswiezWidokPoAkcji() {
+    let otwarteId = aktualnaKsiazkaSzczegoly ? aktualnaKsiazkaSzczegoly.id : null;
+    await SprawdzSesje();
+    await PobierzKatalog();
+    if (otwarteId !== null) {
+        await PokazSzczegoly(otwarteId);
+    }
+}
+
 async function SprawdzSesje() {
     mojeWypozyczenia = {};
     let tekstUzytkownika = localStorage.getItem("zalogowanyUzytkownik");
@@ -32,33 +63,162 @@ async function SprawdzSesje() {
 
         powitanie.innerText = "Zalogowany: " + uzytkownik.login;
         linkLogowanie.style.display = "none";
-        linkRejestracja.style.display  = "none";
+        linkRejestracja.style.display = "none";
         btnWyloguj.style.display = "inline-block";
 
         if (uzytkownik.rola === "admin") {
             panelAdmina.style.display = "block";
+            daneProfilu.innerHTML = `
+                <p>ID konta: <b>${uzytkownik.id}</b></p>
+                <p>Login: <b>${uzytkownik.login}</b></p>
+                <p>Rola: <b>${uzytkownik.rola}</b></p>
+                <p class="info-status">Konto bibliotekarza służy do zarządzania katalogiem, zwrotami i karami.</p>
+            `;
+            return;
         }
 
-        let wypozyczone = "Brak wypożyczonych pozycji";
-        let response = await fetch("/api/wypozyczenia/" + uzytkownik.id);
-        if (response.ok) {
-            let lista = await response.json();
-            if (lista.length > 0) {
-                wypozyczone = "";
-                lista.forEach(wpis => {
-                    mojeWypozyczenia[wpis.ksiazka_id] = wpis.typ;
-                    wypozyczone += wpis.tytul + " (" + wpis.typ + "), ";
-                });
+        let lista = [];
+        try {
+            let response = await fetch("/api/wypozyczenia/" + uzytkownik.id);
+            if (response.ok) {
+                lista = await response.json();
             }
+        } catch (error) {
+            console.error("Błąd pobierania wypożyczeń:", error);
         }
 
-        daneProfilu.innerHTML = `
+        let gotowe = [];
+        let wypozyczone = [];
+        let oczekujace = [];
+        let kolejka = [];
+        let karyDoZaplaty = [];
+        let sumaZaleglosci = 0;
+
+        lista.forEach(wpis => {
+            if (AKTYWNE_STATUSY.includes(wpis.status)) {
+                mojeWypozyczenia[wpis.ksiazka_id] = ETYKIETY_STATUSOW[wpis.status] || wpis.status;
+            }
+
+            if (wpis.status === "gotowa_do_odbioru") {
+                gotowe.push(wpis);
+            } else if (wpis.status === "wypozyczone") {
+                wypozyczone.push(wpis);
+                sumaZaleglosci += Number(wpis.kara_biezaca || 0);
+            } else if (wpis.status === "oczekuje_na_zwrot") {
+                oczekujace.push(wpis);
+                if (!wpis.kara_oplacona) {
+                    sumaZaleglosci += Number(wpis.kara || 0);
+                }
+            } else if (wpis.status === "zarezerwowane") {
+                kolejka.push(wpis);
+            }
+
+            if (wpis.status === "zwrocone" && Number(wpis.kara || 0) > 0 && !wpis.kara_oplacona) {
+                karyDoZaplaty.push(wpis);
+                sumaZaleglosci += Number(wpis.kara || 0);
+            }
+        });
+
+        let html = `
             <p>ID konta: <b>${uzytkownik.id}</b></p>
             <p>Login: <b>${uzytkownik.login}</b></p>
             <p>Rola: <b>${uzytkownik.rola}</b></p>
-            <p>Zaległości do zapłaty: <b>0 PLN</b></p>
-            <p>Twoje pozycje: <b>${wypozyczone}</b></p>
+            <p>Zaległości do zapłaty: <b class="${sumaZaleglosci > 0 ? 'tekst-kara' : ''}">${sumaZaleglosci.toFixed(2)} PLN</b></p>
         `;
+
+        if (gotowe.length > 0) {
+            html += `<div class="profil-sekcja sekcja-wyrozniona"><h4>Gotowe do odbioru (${gotowe.length})</h4>`;
+            gotowe.forEach(w => {
+                html += `
+                    <div class="profil-pozycja">
+                        <b>${w.tytul}</b>
+                        <small>Odbierz do: ${FormatujDate(w.termin_zwrotu)}</small>
+                        <div class="profil-akcje">
+                            <button type="button" class="btn btn-red btn-small" onclick="PotwierdzOdbior(${w.id})">Potwierdź odbiór</button>
+                            <button type="button" class="btn btn-light btn-reset btn-small" onclick="AnulujRezerwacje(${w.id})">Anuluj</button>
+                        </div>
+                    </div>
+                `;
+            });
+            html += `</div>`;
+        }
+
+        html += `<div class="profil-sekcja"><h4>Aktualnie wypożyczone (${wypozyczone.length})</h4>`;
+        if (wypozyczone.length === 0) {
+            html += `<p class="profil-brak">Brak wypożyczonych pozycji.</p>`;
+        } else {
+            wypozyczone.forEach(w => {
+                let karaBiezaca = Number(w.kara_biezaca || 0);
+                let karaInfo = karaBiezaca > 0
+                    ? `<small class="tekst-kara">Przetrzymana! Bieżąca kara: ${karaBiezaca.toFixed(2)} PLN</small>`
+                    : "";
+                html += `
+                    <div class="profil-pozycja">
+                        <b>${w.tytul}</b>
+                        <small>Termin zwrotu: ${FormatujDate(w.termin_zwrotu)}</small>
+                        ${karaInfo}
+                        <div class="profil-akcje">
+                            <button type="button" class="btn btn-red btn-small" onclick="ZglosZwrot(${w.id})">Zwróć</button>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+        html += `</div>`;
+
+        if (oczekujace.length > 0) {
+            html += `<div class="profil-sekcja"><h4>Oczekujące na potwierdzenie zwrotu (${oczekujace.length})</h4>`;
+            oczekujace.forEach(w => {
+                let karaZamrozona = Number(w.kara || 0);
+                let infoKara = karaZamrozona > 0
+                    ? `<small class="tekst-kara">Naliczona kara za spóźnienie: ${karaZamrozona.toFixed(2)} PLN (do opłaty po przyjęciu zwrotu)</small>`
+                    : `<small>Czeka na weryfikację przez bibliotekarza.</small>`;
+                html += `
+                    <div class="profil-pozycja">
+                        <b>${w.tytul}</b>
+                        <small>Zgłoszono: ${FormatujDate(w.data_zwrotu)}</small>
+                        ${infoKara}
+                    </div>
+                `;
+            });
+            html += `</div>`;
+        }
+
+        if (kolejka.length > 0) {
+            html += `<div class="profil-sekcja"><h4>Rezerwacje w kolejce (${kolejka.length})</h4>`;
+            kolejka.forEach(w => {
+                html += `
+                    <div class="profil-pozycja">
+                        <b>${w.tytul}</b>
+                        <small>Zapisano: ${FormatujDate(w.data_wypozyczenia)}</small>
+                        <div class="profil-akcje">
+                            <button type="button" class="btn btn-light btn-reset btn-small" onclick="AnulujRezerwacje(${w.id})">Anuluj rezerwację</button>
+                        </div>
+                    </div>
+                `;
+            });
+            html += `</div>`;
+        }
+
+        if (karyDoZaplaty.length > 0) {
+            html += `<div class="profil-sekcja sekcja-kara"><h4>Nieopłacone kary (${karyDoZaplaty.length})</h4>`;
+            karyDoZaplaty.forEach(w => {
+                let uwagiHtml = w.uwagi_zwrotu ? `<small>Uwagi: ${w.uwagi_zwrotu}</small>` : "";
+                html += `
+                    <div class="profil-pozycja">
+                        <b>${w.tytul}</b>
+                        <small class="tekst-kara">Kwota: ${Number(w.kara).toFixed(2)} PLN</small>
+                        ${uwagiHtml}
+                        <div class="profil-akcje">
+                            <button type="button" class="btn btn-red btn-small" onclick="OplacKare(${w.id})">Opłać karę</button>
+                        </div>
+                    </div>
+                `;
+            });
+            html += `</div>`;
+        }
+
+        daneProfilu.innerHTML = html;
     }
 }
 
@@ -239,6 +399,69 @@ async function WypozyczLubZarezerwuj(idKsiazki) {
     await SprawdzSesje();
     await PobierzKatalog();
     await PokazSzczegoly(idKsiazki);
+}
+async function PotwierdzOdbior(idWypozyczenia) {
+    let response = await fetch(`/api/wypozyczenia/${idWypozyczenia}/potwierdz`, {
+        method: "POST"
+    });
+
+    if (!response.ok) {
+        let blad = await response.json().catch(() => ({}));
+        alert(blad.detail || "Nie udało się potwierdzić odbioru.");
+    }
+    await OdswiezWidokPoAkcji();
+}
+
+async function AnulujRezerwacje(idWypozyczenia) {
+    let response = await fetch(`/api/wypozyczenia/${idWypozyczenia}/anuluj`, {
+        method: "POST"
+    });
+
+    if (!response.ok) {
+        let blad = await response.json().catch(() => ({}));
+        alert(blad.detail || "Nie udało się anulować rezerwacji.");
+    }
+    await OdswiezWidokPoAkcji();
+}
+
+async function ZglosZwrot(idWypozyczenia) {
+    let tekstUzytkownika = localStorage.getItem("zalogowanyUzytkownik");
+    if (tekstUzytkownika === null) return;
+    let uzytkownik = JSON.parse(tekstUzytkownika);
+
+    let response = await fetch(`/api/wypozyczenia/${idWypozyczenia}/zglos-zwrot`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uzytkownik_id: uzytkownik.id })
+    });
+
+    if (!response.ok) {
+        let blad = await response.json().catch(() => ({}));
+        alert(blad.detail || "Nie udało się zgłosić zwrotu.");
+        return;
+    }
+
+    await OdswiezWidokPoAkcji();
+}
+
+async function OplacKare(idWypozyczenia) {
+    let tekstUzytkownika = localStorage.getItem("zalogowanyUzytkownik");
+    if (tekstUzytkownika === null) return;
+    let uzytkownik = JSON.parse(tekstUzytkownika);
+
+    let response = await fetch(`/api/wypozyczenia/${idWypozyczenia}/oplac-kare`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wykonawca_id: uzytkownik.id })
+    });
+
+    if (!response.ok) {
+        let blad = await response.json().catch(() => ({}));
+        alert(blad.detail || "Nie udało się opłacić kary.");
+        return;
+    }
+
+    await OdswiezWidokPoAkcji();
 }
 
 async function DodajLubEdytujKsiazke(event) {

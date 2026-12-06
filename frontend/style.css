@@ -632,3 +632,72 @@ input[type="color"].input-pole {
     background-color: #fdecea;
     color: #b71c1c;
 }
+.profil-sekcja {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid #efe6e7;
+}
+
+.profil-sekcja h4 {
+    margin: 0 0 8px 0;
+    color: #8b131b;
+    font-size: 15px;
+}
+
+.sekcja-wyrozniona {
+    background-color: #fff8e6;
+    border: 1px solid #f0c36d;
+    border-radius: 8px;
+    padding: 10px;
+}
+
+.sekcja-kara {
+    background-color: #fdecea;
+    border: 1px solid #f5c2c0;
+    border-radius: 8px;
+    padding: 10px;
+}
+
+.profil-pozycja {
+    background-color: #ffffff;
+    border: 1px solid #efe6e7;
+    border-radius: 8px;
+    padding: 10px;
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.profil-pozycja b {
+    color: #333333;
+    font-size: 14px;
+}
+
+.profil-pozycja small {
+    color: #666666;
+    font-size: 12px;
+}
+
+.profil-brak {
+    color: #777777;
+    font-size: 13px;
+    margin: 4px 0;
+}
+
+.tekst-kara {
+    color: #b71c1c !important;
+    font-weight: bold;
+}
+
+.profil-akcje {
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+
+.btn-small {
+    padding: 6px 12px;
+    font-size: 12px;
+}
