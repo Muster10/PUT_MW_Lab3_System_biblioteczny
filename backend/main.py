@@ -623,7 +623,7 @@ def edytuj_ksiazke(ksiazka_id: int, ksiazka: NowaKsiazka):
         "rodzaj": ksiazka.rodzaj,
         "kolor_okladki": ksiazka.kolor_okladki,
         "liczba_egzemplarzy": ksiazka.liczba_egzemplarzy,
-    }autor, "rok": ksiazka.rok, "rodzaj": ksiazka.rodzaj, "kolor_okladki": ksiazka.kolor_okladki}
+    }
 
 @app.post("/uzytkownicy", status_code=201)
 def zarejestruj_uzytkownika(uzytkownik: NowyUzytkownik):

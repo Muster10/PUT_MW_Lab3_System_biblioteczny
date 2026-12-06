@@ -305,3 +305,235 @@ def test_historia_niepoprawny_format_daty(client):
 
     res_do = client.get("/historia?data_do=99-99-9999")
     assert res_do.status_code == 400
+
+def test_create_ksiazka_invalid_egzemplarze_400(client):
+    res = client.post(
+        "/ksiazki",
+        json={
+            "tytul": "[TEST] Zero sztuk",
+            "autor": "[TEST] Autor",
+            "rok": 2024,
+            "rodzaj": "Książka",
+            "liczba_egzemplarzy": 0,
+        },
+    )
+    assert res.status_code == 400
+
+
+def test_wypozyczenie_admin_forbidden_403(client):
+    uzytkownicy = client.get("/uzytkownicy").json()
+    admin = next(u for u in uzytkownicy if u["login"] == "admin")
+
+    res = client.post(
+        "/wypozyczenia",
+        json={"ksiazka_id": 1, "uzytkownik_id": admin["id"]},
+    )
+    assert res.status_code == 403
+
+def test_kolejka_zwrot_uszkodzenie_i_potwierdzenie(client):
+    admin = next(u for u in client.get("/uzytkownicy").json() if u["login"] == "admin")
+    u1 = client.post("/uzytkownicy", json={"login": "usr1", "haslo": "haslo123"}).json()
+    u2 = client.post("/uzytkownicy", json={"login": "usr2", "haslo": "haslo123"}).json()
+
+    book = client.post(
+        "/ksiazki",
+        json={
+            "tytul": "[TEST] Jedna sztuka",
+            "autor": "[TEST] Autor",
+            "rok": 2024,
+            "rodzaj": "Książka",
+            "liczba_egzemplarzy": 1,
+        },
+    ).json()
+
+    # 1. Pierwszy czytelnik wypożycza jedyny egzemplarz
+    w1_res = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u1["id"]})
+    assert w1_res.status_code == 201
+    w1 = w1_res.json()
+    assert w1["status"] == "wypozyczone"
+    assert w1["termin_zwrotu"] is not None
+
+    stan_po_w1 = client.get(f"/ksiazki/{book['id']}").json()
+    assert stan_po_w1["dostepne_sztuki"] == 0
+    assert stan_po_w1["dlugosc_kolejki"] == 0
+
+    # 2. Drugi czytelnik trafia do kolejki rezerwacji
+    w2_res = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u2["id"]})
+    assert w2_res.status_code == 201
+    w2 = w2_res.json()
+    assert w2["status"] == "zarezerwowane"
+    assert w2["termin_zwrotu"] is None
+
+    stan_po_w2 = client.get(f"/ksiazki/{book['id']}").json()
+    assert stan_po_w2["dlugosc_kolejki"] == 1
+
+    # 3. Inny użytkownik nie może zgłosić cudzego zwrotu
+    cudzy_zwrot = client.post(f"/wypozyczenia/{w1['id']}/zglos-zwrot", json={"uzytkownik_id": u2["id"]})
+    assert cudzy_zwrot.status_code == 403
+
+    # 4. Właściciel zgłasza zwrot -> status oczekuje_na_zwrot
+    zglos = client.post(f"/wypozyczenia/{w1['id']}/zglos-zwrot", json={"uzytkownik_id": u1["id"]})
+    assert zglos.status_code == 200
+    assert zglos.json()["status"] == "oczekuje_na_zwrot"
+
+    lista_admin = client.get("/wypozyczenia?status=oczekuje_na_zwrot")
+    assert lista_admin.status_code == 200
+    assert any(w["id"] == w1["id"] for w in lista_admin.json())
+
+    # 5. Zwykły użytkownik nie może przyjąć zwrotu, ale admin już tak (+ kara za uszkodzenie)
+    blad_rola = client.post(
+        f"/wypozyczenia/{w1['id']}/przyjmij-zwrot",
+        json={"admin_id": u1["id"], "kara_dodatkowa": 0.0},
+    )
+    assert blad_rola.status_code == 403
+
+    przyjecie = client.post(
+        f"/wypozyczenia/{w1['id']}/przyjmij-zwrot",
+        json={"admin_id": admin["id"], "kara_dodatkowa": 15.0, "uwagi": "Zalane strony"},
+    )
+    assert przyjecie.status_code == 200
+    dane_zwrotu = przyjecie.json()
+    assert dane_zwrotu["status"] == "zwrocone"
+    assert dane_zwrotu["kara_calkowita"] == 15.0
+    assert dane_zwrotu["uwagi_zwrotu"] == "Zalane strony"
+    assert dane_zwrotu["przekazano_wypozyczeniu_id"] == w2["id"]
+
+    # 6. Drugi czytelnik ma status gotowa_do_odbioru i potwierdza odbiór
+    wyp_u2 = client.get(f"/wypozyczenia/{u2['id']}").json()
+    assert wyp_u2[0]["status"] == "gotowa_do_odbioru"
+
+    potw = client.post(f"/wypozyczenia/{w2['id']}/potwierdz")
+    assert potw.status_code == 200
+    assert potw.json()["status"] == "wypozyczone"
+    assert potw.json()["termin_zwrotu"] is not None
+
+def test_wygasanie_48h_i_anulowanie(client):
+    admin = next(u for u in client.get("/uzytkownicy").json() if u["login"] == "admin")
+    u_a = client.post("/uzytkownicy", json={"login": "u_a", "haslo": "haslo123"}).json()
+    u_b = client.post("/uzytkownicy", json={"login": "u_b", "haslo": "haslo123"}).json()
+    u_c = client.post("/uzytkownicy", json={"login": "u_c", "haslo": "haslo123"}).json()
+
+    book = client.post(
+        "/ksiazki",
+        json={
+            "tytul": "[TEST] Wygasanie kolejki",
+            "autor": "[TEST] Autor",
+            "rok": 2024,
+            "rodzaj": "Książka",
+            "liczba_egzemplarzy": 1,
+        },
+    ).json()
+
+    w_a = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u_a["id"]}).json()
+    w_b = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u_b["id"]}).json()
+    w_c = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u_c["id"]}).json()
+
+    # u_a zwraca książkę -> egzemplarz trafia do u_b (gotowa_do_odbioru)
+    client.post(f"/wypozyczenia/{w_a['id']}/zglos-zwrot", json={"uzytkownik_id": u_a["id"]})
+    client.post(f"/wypozyczenia/{w_a['id']}/przyjmij-zwrot", json={"admin_id": admin["id"]})
+
+    # Symulujemy upływ 48h dla rezerwacji u_b bezpośrednio w bazie
+    conn = polacz_z_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE wypozyczenia SET termin_zwrotu = CURRENT_TIMESTAMP - INTERVAL '1 hour' WHERE id = %s;",
+        (w_b["id"],),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    # u_b próbuje potwierdzić po czasie -> 400, rezerwacja wygasa i przechodzi na u_c
+    spoznione_potw = client.post(f"/wypozyczenia/{w_b['id']}/potwierdz")
+    assert spoznione_potw.status_code == 400
+
+    assert client.get(f"/wypozyczenia/{u_b['id']}").json()[0]["status"] == "anulowane"
+    assert client.get(f"/wypozyczenia/{u_c['id']}").json()[0]["status"] == "gotowa_do_odbioru"
+
+    # u_c rezygnuje z odbioru -> książka wraca do puli dostępnych
+    anul = client.post(f"/wypozyczenia/{w_c['id']}/anuluj")
+    assert anul.status_code == 200
+    assert anul.json()["status"] == "anulowane"
+
+    stan_koncowy = client.get(f"/ksiazki/{book['id']}").json()
+    assert stan_koncowy["dostepne_sztuki"] == 1
+    assert stan_koncowy["dlugosc_kolejki"] == 0
+
+def test_kary_blokada_oplacanie_i_metryki(client):
+    admin = next(u for u in client.get("/uzytkownicy").json() if u["login"] == "admin")
+    u1 = client.post("/uzytkownicy", json={"login": "u_p1", "haslo": "haslo123"}).json()
+    u2 = client.post("/uzytkownicy", json={"login": "u_p2", "haslo": "haslo123"}).json()
+
+    book = client.post(
+        "/ksiazki",
+        json={
+            "tytul": "[TEST] Przetrzymana książka",
+            "autor": "[TEST] Autor",
+            "rok": 2024,
+            "rodzaj": "Książka",
+            "liczba_egzemplarzy": 2,
+        },
+    ).json()
+
+    # 1. u1 wypożycza i cofamy mu termin zwrotu o 3 dni
+    w1 = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u1["id"]}).json()
+    conn = polacz_z_db()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE wypozyczenia SET termin_zwrotu = CURRENT_TIMESTAMP - INTERVAL '3 days' - INTERVAL '1 hour' WHERE id = %s;",
+        (w1["id"],),
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    # Sprawdzenie kary naliczanej na żywo (3 zł)
+    lista_u1 = client.get(f"/wypozyczenia/{u1['id']}").json()
+    assert float(lista_u1[0]["kara_biezaca"]) == 3.0
+
+    # Zgłoszenie zwrotu zamraża 3 zł, admin dolicza 10 zł za uszkodzenie -> 13 zł
+    zglos = client.post(f"/wypozyczenia/{w1['id']}/zglos-zwrot", json={"uzytkownik_id": u1["id"]})
+    assert zglos.json()["kara_za_spoznienie"] == 3.0
+
+    przyj = client.post(
+        f"/wypozyczenia/{w1['id']}/przyjmij-zwrot",
+        json={"admin_id": admin["id"], "kara_dodatkowa": 10.0, "uwagi": "Zniszczony grzbiet"},
+    )
+    assert przyj.json()["kara_calkowita"] == 13.0
+
+    # 2. Nieopłacona kara blokuje kolejne wypożyczenie (403)
+    zablokowane = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u1["id"]})
+    assert zablokowane.status_code == 403
+
+    # 3. u2 nie może opłacić cudzej kary, ale u1 opłaca ją online
+    cudza_oplata = client.post(f"/wypozyczenia/{w1['id']}/oplac-kare", json={"wykonawca_id": u2["id"]})
+    assert cudza_oplata.status_code == 403
+
+    oplata_online = client.post(f"/wypozyczenia/{w1['id']}/oplac-kare", json={"wykonawca_id": u1["id"]})
+    assert oplata_online.status_code == 200
+    assert oplata_online.json()["kara_oplacona"] is True
+    assert oplata_online.json()["sposob_oplacenia"] == "online"
+
+    # Ponowna próba opłacenia tej samej kary -> 400
+    duplikat_oplaty = client.post(f"/wypozyczenia/{w1['id']}/oplac-kare", json={"wykonawca_id": u1["id"]})
+    assert duplikat_oplaty.status_code == 400
+
+    # Po opłaceniu u1 może znowu wypożyczyć tę samą książkę
+    ponowne = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u1["id"]})
+    assert ponowne.status_code == 201
+
+    # 4. Ścieżka admina: zdjęcie kary z konta u2 (sposob_oplacenia = 'bibliotekarz')
+    w2 = client.post("/wypozyczenia", json={"ksiazka_id": book["id"], "uzytkownik_id": u2["id"]}).json()
+    client.post(f"/wypozyczenia/{w2['id']}/zglos-zwrot", json={"uzytkownik_id": u2["id"]})
+    client.post(
+        f"/wypozyczenia/{w2['id']}/przyjmij-zwrot",
+        json={"admin_id": admin["id"], "kara_dodatkowa": 5.0, "uwagi": "Brak strony"},
+    )
+    oplata_admin = client.post(f"/wypozyczenia/{w2['id']}/oplac-kare", json={"wykonawca_id": admin["id"]})
+    assert oplata_admin.status_code == 200
+    assert oplata_admin.json()["sposob_oplacenia"] == "bibliotekarz"
+
+    # 5. Weryfikacja nowej metryki Prometheus na /metrics
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    assert "biblioteka_wypozyczenia_operacje_total" in metrics.text
