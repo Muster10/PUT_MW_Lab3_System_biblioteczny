@@ -1,4 +1,5 @@
 let mojeWypozyczenia = {};
+let aktualnaKsiazkaSzczegoly = null;
 
 async function SprawdzSesje() {
     mojeWypozyczenia = {};
@@ -97,13 +98,20 @@ async function PobierzKatalog() {
                     if (wpisanyRok !== "" && (rok === "Brak danych" || Number(rok) < Number(wpisanyRok))) {
                         return;
                         }
+                    
+                    let dostepne = ksiazka.dostepne_sztuki ?? ksiazka.liczba_egzemplarzy ?? 0;
+                    let wszystkie = ksiazka.liczba_egzemplarzy ?? 3;
+                    let kolejka = ksiazka.dlugosc_kolejki ?? 0;
+                    let infoKolejka = kolejka > 0 ? ` | Kolejka: ${kolejka}` : "";
+
                     let kafelek = document.createElement("div");
                     kafelek.className = "ksiazka-karta";
-                    
+
                     kafelek.innerHTML = `
                         <h3>${ksiazka.tytul}</h3>
                         <p>Autor: <b>${ksiazka.autor}</b></p>
                         <p>Rodzaj: ${rodzaj} | Rok: ${rok}</p>
+                        <p>Dostępne: <b>${dostepne} / ${wszystkie}</b>${infoKolejka}</p>
                         <p>ID: ${ksiazka.id}</p>
                         <input type="button" value="Szczegóły" onclick="PokazSzczegoly(${ksiazka.id})" class="btn btn-red">
                     `;
@@ -127,37 +135,58 @@ async function PokazSzczegoly(idKsiazki) {
 
     try {
         let response = await fetch("/api/ksiazki/" + idKsiazki);
+        if (!response.ok) {
+            pojemnikSzczegolow.innerHTML = "<p>Nie znaleziono pozycji o podanym ID.</p>";
+            return;
+        }
         let ksiazka = await response.json();
+        aktualnaKsiazkaSzczegoly = ksiazka;
 
-        let rok = ksiazka.rok;
-        let rodzaj = ksiazka.rodzaj;
+        let rok = ksiazka.rok || "Brak danych";
+        let rodzaj = ksiazka.rodzaj || "Brak danych";
+        let dostepne = ksiazka.dostepne_sztuki ?? ksiazka.liczba_egzemplarzy ?? 0;
+        let wszystkie = ksiazka.liczba_egzemplarzy ?? 3;
+        let kolejka = ksiazka.dlugosc_kolejki ?? 0;
 
-        if (!rok) {
-            rok = "Brak danych";
-        }
-        if (!rodzaj) {
-            rodzaj = "Brak danych";
-        }
-
-        let przyciskiAdmina = "";
+        let czyAdmin = false;
         let tekstUzytkownika = localStorage.getItem("zalogowanyUzytkownik");
         if (tekstUzytkownika !== null) {
             let uzytkownik = JSON.parse(tekstUzytkownika);
             if (uzytkownik.rola === "admin") {
-                przyciskiAdmina = `
-                    <input type="button" value="Edytuj" onclick="ZaladujDoEdycji(${ksiazka.id}, '${ksiazka.tytul}', '${ksiazka.autor}', ${ksiazka.rok}, '${ksiazka.kolor_okladki}')" class="btn btn-red">
-                    <input type="button" value="Usuń" onclick="UsunKsiazke(${ksiazka.id})" class="btn btn-red"> 
-                    <input type="button" value="Historia" onclick="PokazHistorieKsiazki(${ksiazka.id})" class="btn btn-red">
-                `;
+                czyAdmin = true;
             }
         }
-        let statusPozycji = mojeWypozyczenia[ksiazka.id];
-        let atrybutDisabled = statusPozycji ? "disabled" : "";
-        let infoStatus = statusPozycji
-            ? `<p class="info-status">Ta pozycja jest już na Twoim koncie (${statusPozycji}).</p>`
+
+        let przyciskiAkcji = "";
+        if (czyAdmin) {
+            przyciskiAkcji = `
+                <p class="info-status">Tryb bibliotekarza — wypożyczanie i rezerwacja są wyłączone.</p>
+                <input type="button" value="Edytuj" onclick="ZaladujDoEdycji()" class="btn btn-red">
+                <input type="button" value="Usuń" onclick="UsunKsiazke(${ksiazka.id})" class="btn btn-red">
+                <input type="button" value="Historia" onclick="PokazHistorieKsiazki(${ksiazka.id})" class="btn btn-red">
+            `;
+        } else {
+            let statusPozycji = mojeWypozyczenia[ksiazka.id];
+            let atrybutDisabled = statusPozycji ? "disabled" : "";
+            let infoStatus = statusPozycji
+                ? `<p class="info-status">Ta pozycja jest już na Twoim koncie (${statusPozycji}).</p>`
+                : "";
+            let etykietaPrzycisku = dostepne >= 1
+                ? "Wypożycz"
+                : "Zarezerwuj (zapisz się do kolejki)";
+
+            przyciskiAkcji = `
+                ${infoStatus}
+                <input type="button" value="${etykietaPrzycisku}" onclick="WypozyczLubZarezerwuj(${ksiazka.id})" class="btn btn-red" ${atrybutDisabled}>
+            `;
+        }
+
+        let infoKolejkaHtml = kolejka > 0
+            ? `<p>Osób w kolejce: <b>${kolejka}</b></p>`
             : "";
+
         pojemnikSzczegolow.innerHTML = `
-                <div class="ksiazka-karta">
+            <div class="ksiazka-karta">
                 <div class="okladka-ksiazki" style="background: linear-gradient(135deg, ${ksiazka.kolor_okladki || '#8b131b'}, #4a070b);">
                     <img src="Logo.png" alt="Logo" class="okladka-logo">
                     <div class="okladka-tytul">${ksiazka.tytul}</div>
@@ -166,11 +195,10 @@ async function PokazSzczegoly(idKsiazki) {
                 <h3>${ksiazka.tytul}</h3>
                 <p>Autor: <b>${ksiazka.autor}</b></p>
                 <p>Rodzaj: ${rodzaj} | Rok: ${rok}</p>
+                <p>Dostępne egzemplarze: <b>${dostepne} / ${wszystkie}</b></p>
+                ${infoKolejkaHtml}
                 <p>ID: ${ksiazka.id}</p>
-                ${infoStatus}
-                <input type="button" value="Wypożycz" onclick="WypozyczLubZarezerwuj(${ksiazka.id}, 'wypożyczono')" class="btn btn-red" ${atrybutDisabled}>
-                <input type="button" value="Zarezerwuj" onclick="WypozyczLubZarezerwuj(${ksiazka.id}, 'zarezerwowano')" class="btn btn-red" ${atrybutDisabled}>
-                ${przyciskiAdmina}
+                ${przyciskiAkcji}
                 <div id="historia-pozycji"></div>
             </div>
         `;
@@ -181,7 +209,7 @@ async function PokazSzczegoly(idKsiazki) {
     }
 }
 
-async function WypozyczLubZarezerwuj(idKsiazki,akcja) {
+async function WypozyczLubZarezerwuj(idKsiazki) {
     let tekstUzytkownika = localStorage.getItem("zalogowanyUzytkownik");
 
     if (tekstUzytkownika === null) {
@@ -198,8 +226,7 @@ async function WypozyczLubZarezerwuj(idKsiazki,akcja) {
         },
         body: JSON.stringify({
             ksiazka_id: idKsiazki,
-            uzytkownik_id: uzytkownik.id,
-            typ: akcja
+            uzytkownik_id: uzytkownik.id
         })
     });
 
@@ -208,8 +235,9 @@ async function WypozyczLubZarezerwuj(idKsiazki,akcja) {
         alert(blad.detail || "Nie udało się wykonać operacji.");
         return;
     }
-    
+
     await SprawdzSesje();
+    await PobierzKatalog();
     await PokazSzczegoly(idKsiazki);
 }
 
@@ -221,6 +249,7 @@ async function DodajLubEdytujKsiazke(event) {
     let autor = document.getElementById("autor-ksiazki").value;
     let rok = document.getElementById("rok-ksiazki").value;
     let rodzaj = document.getElementById("rodzaj-ksiazki").value;
+    let egzemplarze = Number(document.getElementById("egzemplarze-ksiazki").value);
     let kolor = document.getElementById("kolor-ksiazki").value;
     let komunikat = document.getElementById("komunikat-admin");
 
@@ -238,29 +267,37 @@ async function DodajLubEdytujKsiazke(event) {
             headers: {
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ tytul: tytul, autor: autor, rok: Number(rok), rodzaj: rodzaj, kolor_okladki: kolor})
+            body: JSON.stringify({
+                tytul: tytul,
+                autor: autor,
+                rok: Number(rok),
+                rodzaj: rodzaj,
+                kolor_okladki: kolor,
+                liczba_egzemplarzy: egzemplarze
+            })
         });
 
         if (response.ok) {
-
             komunikat.style.color = "green";
             komunikat.innerText = "Zapisano pozycję w bazie!";
-            
-            let zapamietaneId = idEdycji; //zapamiętanie ID przed wyczyszczeniem formularza
+
+            let zapamietaneId = idEdycji;
 
             document.getElementById("formularz-ksiazki").reset();
             document.getElementById("edytuj-id").value = "";
+            document.getElementById("egzemplarze-ksiazki").value = 3;
             document.getElementById("btn-zapisz-ksiazke").innerText = "Dodaj pozycję";
 
             await PobierzKatalog();
 
             if (zapamietaneId !== "") {
-                await PokazSzczegoly(zapamietaneId); 
-                await SprawdzSesje(); 
+                await PokazSzczegoly(zapamietaneId);
+                await SprawdzSesje();
             }
         } else {
+            let blad = await response.json().catch(() => ({}));
             komunikat.style.color = "red";
-            komunikat.innerText = "Błąd zapisu danych.";
+            komunikat.innerText = blad.detail || "Błąd zapisu danych.";
         }
     }
     catch (error) {
@@ -270,32 +307,22 @@ async function DodajLubEdytujKsiazke(event) {
     }
 }
 
-function ZaladujDoEdycji(id, tytul, autor, rok, kolor) {
-    document.getElementById("edytuj-id").value = id;
-    document.getElementById("tytul-ksiazki").value = tytul;
-    document.getElementById("autor-ksiazki").value = autor;
-    document.getElementById("rok-ksiazki").value = rok;
-    if (kolor && kolor !== "undefined") {
-        document.getElementById("kolor-ksiazki").value = kolor;
-    }
-    document.getElementById("btn-zapisz-ksiazke").innerText = "Zapisz zmiany (ID: " + id + ")";
-}
+function ZaladujDoEdycji() {
+    if (!aktualnaKsiazkaSzczegoly) return;
 
-async function UsunKsiazke(idKsiazki) {
-    try {
-        let response = await fetch("/api/ksiazki/" + idKsiazki, {
-            method: "DELETE"
-        });
-
-        if (response.ok) {
-            document.getElementById("szczegoly-pozycji").innerHTML = "<p>Usunięto pozycję z bazy.</p>";
-            await PobierzKatalog();
-            await SprawdzSesje();
-        }
+    let k = aktualnaKsiazkaSzczegoly;
+    document.getElementById("edytuj-id").value = k.id;
+    document.getElementById("tytul-ksiazki").value = k.tytul;
+    document.getElementById("autor-ksiazki").value = k.autor;
+    document.getElementById("rok-ksiazki").value = k.rok;
+    if (k.rodzaj) {
+        document.getElementById("rodzaj-ksiazki").value = k.rodzaj;
     }
-    catch (error) {
-        console.error(error);
+    document.getElementById("egzemplarze-ksiazki").value = k.liczba_egzemplarzy ?? 3;
+    if (k.kolor_okladki) {
+        document.getElementById("kolor-ksiazki").value = k.kolor_okladki;
     }
+    document.getElementById("btn-zapisz-ksiazke").innerText = "Zapisz zmiany (ID: " + k.id + ")";
 }
 
 async function PokazHistorieKsiazki(idKsiazki) {
