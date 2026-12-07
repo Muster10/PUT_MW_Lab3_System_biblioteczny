@@ -34,8 +34,11 @@
                         <option value="Komiks">Komiks</option>
                     </select>
 
-                    <label for="filtr-rok">Rok wydania (od):</label>
-                    <input type="number" id="filtr-rok" placeholder="np. 1990" oninput="FiltrujKatalog()">
+                    <label>Rok wydania (od – do):</label>
+                    <div class="filtry-rok-wiersz">
+                        <input type="number" id="filtr-rok-od" placeholder="Od (np. 1950)" oninput="FiltrujKatalog()">
+                        <input type="number" id="filtr-rok-do" placeholder="Do (np. 2000)" oninput="FiltrujKatalog()">
+                    </div>
                 </div>
                 <div id="katalog"></div>
             </div>

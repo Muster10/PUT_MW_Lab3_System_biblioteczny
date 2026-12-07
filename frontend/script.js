@@ -237,7 +237,8 @@ function Wyloguj() {
 async function PobierzKatalog() {
     let pojemnik = document.getElementById("katalog");
     let wybranyRodzaj = document.getElementById("filtr-rodzaj").value;
-    let wpisanyRok = document.getElementById("filtr-rok").value;
+    let rokOd = document.getElementById("filtr-rok-od").value;
+    let rokDo = document.getElementById("filtr-rok-do").value;
     pojemnik.innerHTML = "Pobieranie danych z bazy...";
 
     try {
@@ -261,9 +262,12 @@ async function PobierzKatalog() {
                     if (wybranyRodzaj !== "wszystkie" && rodzaj !== wybranyRodzaj) {
                         return;
                     }
-                    if (wpisanyRok !== "" && (rok === "Brak danych" || Number(rok) < Number(wpisanyRok))) {
+                    if (rokOd !== "" && (rok === "Brak danych" || Number(rok) < Number(rokOd))) {
                         return;
-                        }
+                    }
+                    if (rokDo !== "" && (rok === "Brak danych" || Number(rok) > Number(rokDo))) {
+                        return;
+                    }
                     
                     let dostepne = ksiazka.dostepne_sztuki ?? ksiazka.liczba_egzemplarzy ?? 0;
                     let wszystkie = ksiazka.liczba_egzemplarzy ?? 3;
@@ -406,6 +410,7 @@ async function WypozyczLubZarezerwuj(idKsiazki) {
     await PobierzKatalog();
     await PokazSzczegoly(idKsiazki);
 }
+
 async function PotwierdzOdbior(idWypozyczenia) {
     let response = await fetch(`/api/wypozyczenia/${idWypozyczenia}/potwierdz`, {
         method: "POST"

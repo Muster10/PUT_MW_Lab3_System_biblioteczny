@@ -355,6 +355,13 @@ html, body {
     border-radius: 6px;
     font-size: 14px;
 }
+.filtry-rok-wiersz {
+    display: flex;
+    gap: 10px;
+}
+.filtry-rok-wiersz input {
+    margin-bottom: 0;
+}
 .ksiazka-karta .btn {
     margin-top: 8px;
     width: 100%;
